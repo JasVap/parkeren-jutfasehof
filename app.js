@@ -10,6 +10,7 @@ import {
   getFirestore, collection, doc, onSnapshot, query, where, addDoc, setDoc, updateDoc, deleteDoc,
   getDoc, getDocs, runTransaction, FieldPath, deleteField, increment,
 } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
+import { getMessaging, getToken, deleteToken, onMessage, isSupported } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-messaging.js";
 import * as cfg from "./config.js";
 const firebaseConfig = cfg.firebaseConfig;
 
@@ -25,7 +26,7 @@ const HOUSES = ["15","17","19","21","23","25","27","32","34","36","38"];
 const SPOTS = ["P08","P09","P10","P11","P12","P13","P14","P15","P16","P17","P18","P19"];
 const DAYS = [[1,"ma"],[2,"di"],[3,"wo"],[4,"do"],[5,"vr"],[6,"za"],[0,"zo"]];
 const MIN = 60e3, H = 60 * MIN, D = 24 * H, Q = 15 * MIN;
-const APP_VERSION = "7.4";
+const APP_VERSION = "7.6.2";
 const KEEP_DAYS = 30; // oudere vrijgaven, claims en verzoeken worden opgeruimd
 
 const st = {
@@ -196,6 +197,7 @@ function waPreview(text) {
   return esc(text).replace(/\*([^*\n]+)\*/g, "<b>$1</b>").replace(/(^|[\s(>])_([^_\n]+)_/g, "$1<i>$2</i>").replace(/~([^~\n]+)~/g, "<s>$1</s>").replace(/\n/g, "<br>");
 }
 // "App je bezoek": WhatsApp kiest zelf naar wie; de app kent het nummer van je bezoek niet.
+const whereHint = (where) => `<p class="muted small" style="margin:0">Je vindt dit terug bij Activiteit, onder ${esc(where)}.</p>`;
 function groupMsg(a, b, note) { return msg("buurtgroep", { tijd: mRange(Math.max(a, floorQ(now())), b), notitie: note ? `_${note}_` : "" }); }
 function bezoekBtn(key, vars, cls = "") { return `<a class="btn wa ${cls}" href="${esc(waShare(msg(key, vars)))}" target="_blank" rel="noopener">${waIcon}App je bezoek</a>`; }
 
@@ -615,72 +617,25 @@ function renderOptions(wins) {
         ${canClaim ? `<button class="btn green sm" data-action="claimsheet" data-key="${s.w.key}">Claim</button>` : ""}</div>`;
     }).join("");
   }
-  if (taken.length) {
-    html += `<details><summary>${taken.length} geclaimd door buren</summary><div class="list" style="margin-top:8px">${taken.map(([p, s]) =>
-      `<div class="card is-claimed"><div class="head"><span class="pid">${esc(spotNr(p))}</span><span class="pill claimed">bezet door nr ${esc(s.c.house)}</span></div><div class="when">${esc(range(s.c.from, s.c.until))}</div></div>`).join("")}</div></details>`;
-  }
   $("#options").innerHTML = html;
 }
+// Kaart: alleen wat nu dringend is, als korte regel. Tik je erop, dan ga je naar die claim bij Activiteit.
 function renderNotices(wins) {
-  const n = now(), urgent = [], forYou = [];
-  let badge = 0;
+  const n = now(), urgent = [];
   if (st.house) {
     for (const c of st.claims) {
       if (c.house !== st.house) continue;
-      if (c.earlyReturn && c.earlyReturn > n - 2 * H) {
-        const gone = !(c.until > c.from);
-        const h = `<div class="notice warn"><strong>Nr ${esc(c.owner)} komt eerder terug</strong><span>${gone ? `Je claim op ${esc(plekVan(c.spot))} vervalt.` : `Zet je auto op ${esc(plekVan(c.spot))} weg voor ${esc(when(c.earlyReturn))}.`}${st.requests.some(r => r.house === st.house && !r.offeredSpot && r.until > n && r.from < c.windowEnd && r.until > c.earlyReturn) ? ` Je verzoek staat weer open voor de buren${gone ? "" : `, vanaf ${esc(when(c.earlyReturn))}`}.` : ""}</span>
-          <div class="row" style="margin-top:6px">${gone ? bezoekBtn("bezoekVervalt", spotVars(c.spot), "sm") : bezoekBtn("bezoekWeg", { ...spotVars(c.spot), eindtijd: when(c.earlyReturn) }, "sm")}<button class="btn sm ghost" data-action="ack" data-id="${c.id}" data-spot="${c.spot}">Begrepen</button></div></div>`;
-        urgent.push(h); forYou.push(h); badge++;
-      } else if (c.until > c.from && c.from <= n && c.until > n && c.until - n <= H) {
-        const h = `<div class="notice amber"><strong>Je claim op ${esc(plekVan(c.spot))} loopt bijna af</strong><span>Tot ${esc(when(c.until))}.</span>
-          <div class="row" style="margin-top:6px"><button class="btn sm ghost" data-action="unclaim" data-id="${c.id}" data-spot="${c.spot}">Ik ben weg</button></div></div>`;
-        urgent.push(h); forYou.push(h);
+      const gone = !(c.until > c.from);
+      if (c.earlyReturn && (gone ? c.earlyReturn > n - D : c.until > n)) {
+        urgent.push(`<button type="button" class="notice warn linkrow" data-action="focus" data-item="c-${c.id}"><strong>Nr ${esc(c.owner)} komt eerder terug</strong><span>${gone ? "Je claim vervalt." : `Zet je auto weg voor ${esc(when(c.earlyReturn))}.`} Bekijk ›</span></button>`);
+      } else if (!gone && c.from <= n && c.until > n && c.until - n <= H) {
+        urgent.push(`<button type="button" class="notice amber linkrow" data-action="focus" data-item="c-${c.id}"><strong>Je claim loopt om ${esc(hm(c.until))} af</strong><span>Op ${esc(plekVan(c.spot))}. Bekijk ›</span></button>`);
       }
     }
-    for (const c of liveClaims()) {
-      if (c.owner === st.house && c.from <= n && c.until > n) { const wa = waBtns(c.house, claimerMsg(c)); forYou.push(`<div class="notice"><strong>Nr ${esc(c.house)} staat op ${spotsOf(st.house).length > 1 ? `jouw plek ${esc(spotName(c.spot))}` : "jouw plek"}</strong><span>Tot ${esc(when(c.until))}. Eerder terug? Tik bij Van jou op Aanpassen.</span>${wa ? `<div class="row" style="margin-top:6px">${wa}</div>` : ""}</div>`); }
-    }
-    // Een buur heeft zijn claim op jouw plek geannuleerd, ingekort of aangepast.
-    for (const e of st.claimLog || []) {
-      if (e.owner !== st.house || e.house === st.house || e.seen || !(e.at > n - D)) continue;
-      const who = `Nr ${esc(e.house)}`, plek = spotsOf(st.house).length > 1 ? ` (plek ${esc(spotName(e.spot))})` : "";
-      const t = e.kind === "cancel" ? [`${who} heeft de claim op je plek geannuleerd${plek}`, `Je plek is ${esc(range(e.was[0], e.was[1]))} weer vrij voor andere buren.`]
-        : e.kind === "stop" ? [`${who} is weg van je plek${plek}`, `Eerder dan gepland: de claim liep tot ${esc(when(e.was[1]))}.`]
-        : [`${who} heeft de claim op je plek aangepast${plek}`, `Nu ${esc(range(e.nu[0], e.nu[1]))}. Was ${esc(range(e.was[0], e.was[1]))}.`];
-      badge++;
-      forYou.unshift(`<div class="notice"><strong>${t[0]}</strong><span>${t[1]}</span><div class="row" style="margin-top:6px"><button class="btn sm ghost" data-action="logok" data-id="${e.id}" data-spot="${e.spot}">Begrepen</button></div></div>`);
-    }
-    // Jouw verzoek is door een buur geregeld.
-    for (const r of st.requests) {
-      if (r.house !== st.house || !r.offeredSpot || r.ackOffered || !(r.until > n)) continue;
-      badge++;
-      forYou.unshift(`<div class="notice green"><strong>Nr ${esc(r.offeredBy)} heeft je verzoek geregeld</strong><span>Je kunt ${esc(range(Math.max(r.from, n), r.until))} op ${esc(plekVan(r.offeredSpot))} staan.</span>
-        <div class="row" style="margin-top:6px">${waBtns(r.offeredBy, msg("bedank", { tijd: mRange(Math.max(r.from, n), r.until) }))}${bezoekBtn("bezoek", { ...spotVars(r.offeredSpot), tijd: mRange(Math.max(r.from, n), r.until) })}<button class="btn sm ghost" data-action="ackoffer" data-id="${r.id}">Begrepen</button></div></div>`);
-    }
-  }
-  // Je eigen open verzoek: er is nu een passende plek vrij.
-  for (const r of st.requests) {
-    if (r.house !== st.house) continue;
-    const fit = reqFit(r, wins); if (!fit) continue;
-    badge++;
-    forYou.unshift(`<div class="notice green"><strong>Er is een plek vrij voor je verzoek</strong><span>${esc(PlekVan(fit.w.spot))} is vrij ${esc(range(fit.a, r.until))}.</span><div class="row" style="margin-top:6px">${fitBtn(fit.w, fit.a, r.until, r.id)}</div></div>`);
-  }
-  // Verzoeken van buren. Is jouw plek dan vrij, dan direct aanbieden.
-  const my = st.house ? spotsOf(st.house) : [];
-  const open = st.requests.filter(r => !r.offeredSpot && r.until > n && r.house !== st.house).sort((a, b) => a.from - b.from);
-  for (const r of open) {
-    const p = my.find(p => freeDuring(p, Math.max(r.from, n), r.until, wins));
-    const note = r.note ? `<div class="note">${esc(r.note)}</div>` : "";
-    if (p) forYou.push(`<div class="notice reqcard"><div><strong>Nr ${esc(r.house)} zoekt een plek</strong><div>${esc(range(r.from, r.until))}. ${my.length > 1 ? `Jouw plek ${esc(spotName(p))}` : "Jouw plek"} is dan vrij.</div>${note}</div>
-      <button class="btn green sm" data-action="offer" data-id="${r.id}" data-spot="${p}">Bied aan</button></div>`);
-    else forYou.push(`<div class="notice"><strong>Nr ${esc(r.house)} zoekt een plek</strong><span>${esc(range(r.from, r.until))}</span>${note}
-      ${my.length ? `<div class="row" style="margin-top:6px">${my.map(q => `<button class="btn ghost sm" data-action="offer" data-id="${r.id}" data-spot="${q}" ${canOffer(q, r) ? "" : "disabled"}>Bied ${my.length > 1 ? "plek " + esc(spotName(q)) : "je plek"} aan</button>`).join("")}</div>` : ""}</div>`);
-    if (my.length) badge++;
   }
   $("#urgent").innerHTML = urgent.join("");
-  $("#forYou").innerHTML = forYou.length ? forYou.join("") : `<div class="empty">Er is nu niets voor jou.</div>`;
-  const bd = $("#actBadge"); bd.hidden = !badge; bd.textContent = badge;
+  const badge = activityBadge(wins);
+  const bd = $("#actBadge"); bd.hidden = !badge || st.tab === "activiteit"; bd.textContent = badge;
 }
 function renderBanner() {
   const b = [];
@@ -719,7 +674,7 @@ function mountReleaseForm(host, opts = {}) {
       </div>
       <div class="field"><label for="${idp}n">Opmerking (mag leeg)</label><input type="text" id="${idp}n" maxlength="140" placeholder="Bijv. graag recht parkeren"></div>
       <div class="err" data-r="err" hidden></div>
-      <button class="btn block" type="submit">Plek vrijgeven</button>
+      <button class="btn block" type="submit">Mijn plek vrijgeven</button>
     </form>`;
   const q = (k) => host.querySelector(`[data-r="${k}"]`);
   const rng = rangeField(q("once"), { fromNow: true, from: now(), until: at(now(), 1, 8), quick: true, durLabel: "Vrij voor" });
@@ -877,28 +832,137 @@ function renderBuurt() {
     <div class="bweeks" aria-label="Claims per week">${weeks.map(x => `<div class="bw"><i class="${x.now ? "now" : ""}" style="height:${Math.round(4 + 30 * x.n / max)}px"></i><span>wk ${x.wk}</span></div>`).join("")}</div>
     <p class="muted small" style="margin:0">${mine.r > 0 || mine.c > 0 ? `Nr ${esc(st.house)} ${[mine.r > 0 ? `gaf deze maand ${mine.r} keer vrij` : "", mine.c > 0 ? `claimde ${mine.r > 0 ? "" : "deze maand "}${mine.c} keer` : ""].filter(Boolean).join(" en ")}. Dank je!` : "Geef je plek vrij als je weg bent, dan telt die hier mee."}</p>`;
 }
+/* ---------- activiteit ---------- */
+// Elk ding staat één keer. Wat er met een ding gebeurt (geregeld, aangepast, geannuleerd), staat als label op dat ding.
+// "nieuw" = gebeurd nadat je Activiteit voor het laatst bekeek (per toestel onthouden).
+const seenStore = {
+  get() { try { return Number(localStorage.getItem("pz_actseen")) || 0; } catch { return st.seenMem || 0; } },
+  set(v) { st.seenMem = v; try { localStorage.setItem("pz_actseen", String(v)); } catch {} },
+};
+const isNew = (t) => !!t && t > (st.seenBase ?? seenStore.get());
+const newPill = (t) => (isNew(t) ? ` <span class="pill new">nieuw</span>` : "");
+const lab = (kind, html) => `<div class="lab ${kind}">${html}</div>`;
+const plekNaam = (p) => (spotsOf(st.house).length > 1 ? `plek ${esc(spotName(p))}` : "je plek");
+
+// Kan ik deze buur helpen met plek p? null = nee (een ander staat er dan al).
+function offerInfo(p, r, wins, n) {
+  const a = Math.max(r.from, n);
+  const other = liveClaims().find(c => c.spot === p && c.from < r.until && c.until > a);
+  if (other) return { ok: false, text: `${spotsOf(st.house).length > 1 ? `Plek ${esc(spotName(p))} is` : "Je plek is"} dan bezet door nr ${esc(other.house)}.` };
+  return { ok: true, free: !!freeDuring(p, a, r.until, wins) };
+}
+function otherReqCard(r, wins, n) {
+  const my = st.house ? spotsOf(st.house) : [];
+  const infos = my.map(p => ({ p, ...offerInfo(p, r, wins, n) }));
+  const can = infos.filter(i => i.ok);
+  const line = !my.length ? "" : can.length ? (can.some(i => i.free) ? "Je plek is dan vrij." : "Je geeft je plek daarmee vrij voor die tijd.") : infos.map(i => i.text).join(" ");
+  return `<div class="card" data-item="q-${r.id}"><div class="big">Nr ${esc(r.house)} zoekt een plek${newPill(r.createdAt)}</div>
+    <div class="when">${esc(range(r.from, r.until))}</div>${r.note ? `<div class="note">${esc(r.note)}</div>` : ""}
+    ${line ? `<div class="muted small">${line}</div>` : ""}
+    ${can.length ? `<div class="row">${can.map(i => `<button class="btn green sm" data-action="offer" data-id="${r.id}" data-spot="${i.p}">${my.length > 1 ? `Bied plek ${esc(spotName(i.p))} aan` : "Bied aan"}</button>`).join("")}</div>` : ""}</div>`;
+}
 function otherRequestsHtml(wins) {
   const n = now();
   const list = st.requests.filter(r => r.until > n && !r.offeredSpot && r.house !== st.house).sort((a, b) => a.from - b.from);
-  if (!list.length) return `<div class="empty">Er staan geen verzoeken open.</div>`;
-  const my = st.house ? spotsOf(st.house) : [];
-  return `<div class="list">${list.map(r => {
-    const act = my.length ? `<div class="row">${my.map(p => `<button class="btn green sm" data-action="offer" data-id="${r.id}" data-spot="${p}" ${canOffer(p, r) ? "" : "disabled"}>Bied ${my.length > 1 ? esc(spotName(p)) : "je plek"} aan</button>`).join("")}</div>` : "";
-    return `<div class="card"><div class="head"><span class="pid">nr ${esc(r.house)}</span><span class="muted">zoekt een plek</span></div>
-      <div class="when">${esc(range(r.from, r.until))}</div>${r.note ? `<div class="note">${esc(r.note)}</div>` : ""}${act}</div>`;
-  }).join("")}</div>`;
+  return list.length ? list.map(r => otherReqCard(r, wins, n)).join("") : `<div class="empty">Er zoekt nu niemand een plek.</div>`;
 }
-function requestsListSheet() { openSheet("Buren zoeken een plek", otherRequestsHtml(windows())); }
-function myRequestsHtml(wins) {
-  const n = now();
-  const list = st.requests.filter(r => r.house === st.house && !r.offeredSpot && r.until > n).sort((a, b) => a.from - b.from);
-  if (!list.length) return "";
-  return list.map(r => { const fit = reqFit(r, wins); return `<div class="card"><div class="big">Nog niet geregeld</div>
-    <div class="when">${esc(range(r.from, r.until))}</div>${r.note ? `<div class="note">${esc(r.note)}</div>` : ""}
-    ${fit ? `<div class="notice green"><strong>Er is nu een plek vrij voor je verzoek</strong><span>${esc(PlekVan(fit.w.spot))}</span><div class="row" style="margin-top:6px">${fitBtn(fit.w, fit.a, r.until, r.id)}</div></div>` : ""}
+function requestsListSheet() { openSheet("Buren zoeken een plek", `<div class="list">${otherRequestsHtml(windows())}</div>`); }
+function myRequestsHtml(list, wins) {
+  return list.map(r => { const fit = reqFit(r, wins); return `<div class="card" data-item="q-${r.id}"><div class="big">${esc(range(r.from, r.until))}</div>
+    ${r.note ? `<div class="note">${esc(r.note)}</div>` : ""}
+    ${fit ? lab("green", `<strong>Er is nu een plek vrij:</strong> ${esc(plekVan(fit.w.spot))}${hasCharger(fit.w.spot) ? " · laadpaal" : ""}<div class="row" style="margin-top:6px">${fitBtn(fit.w, fit.a, r.until, r.id)}</div>`) : ""}
     <div class="row"><button class="btn ghost sm" data-action="reqedit" data-id="${r.id}">Aanpassen</button><button class="btn ghost sm" data-action="delreq" data-id="${r.id}">Annuleren</button>
     <a class="btn wa sm" href="${esc(waShare(groupMsg(r.from, r.until, r.note)))}" target="_blank" rel="noopener">${waIcon}App de buurtgroep</a></div></div>`; }).join("");
 }
+function myClaimCard(c, n) {
+  const r = reqOfClaim(c), gone = !(c.until > c.from);
+  const by = c.by && c.by !== st.house ? c.by : (!c.by && r && r.offeredBy && !r.selfClaim ? r.offeredBy : null);
+  const items = `c-${c.id}${c.req ? ` q-${c.req}` : r ? ` q-${r.id}` : ""}`;
+  let labels = "";
+  if (gone) labels += lab("red", `<strong>Vervallen.</strong> Nr ${esc(c.owner)} komt eerder terug, je kunt hier toch niet staan.`);
+  else if (c.earlyReturn) labels += lab("red", `<strong>Nr ${esc(c.owner)} komt eerder terug.</strong> Zet je auto weg voor ${esc(when(c.earlyReturn))}.`);
+  else if (c.from <= n && c.until - n <= H) labels += lab("amber", `<strong>Loopt om ${esc(hm(c.until))} af.</strong>`);
+  if (by) labels += lab("green", `Geregeld door nr ${esc(by)}${newPill(c.createdAt)}`);
+  const via = r ? `<div class="note">Via je verzoek${r.note ? `: ${esc(r.note)}` : ""}</div>` : "";
+  const bezoek = gone ? bezoekBtn("bezoekVervalt", spotVars(c.spot)) : c.earlyReturn ? bezoekBtn("bezoekWeg", { ...spotVars(c.spot), eindtijd: when(c.earlyReturn) }) : bezoekBtn("bezoek", { ...spotVars(c.spot), tijd: mRange(c.from, c.until) });
+  return `<div class="card ${gone ? "is-gone" : "is-claimed"}" data-item="${items}"><div class="big">Plek van ${esc(spotNr(c.spot))}</div>
+    <div class="when">${gone ? "Vervallen" : esc(range(c.from, c.until))}</div>${via}${labels}
+    <div class="row">${gone ? "" : `${c.from <= n ? `<button class="btn ghost sm" data-action="unclaim" data-id="${c.id}" data-spot="${c.spot}">Ik ben weg</button>` : ""}<button class="btn ghost sm" data-action="claimedit" data-id="${c.id}" data-spot="${c.spot}">Aanpassen</button>${calBtn(calForClaim(c))}${waBtns(c.owner, msg("eigenaarStaat", { tijd: mRange(c.from, c.until) }))}`}${bezoek}</div></div>`;
+}
+const recText = (r) => `Elke ${DAYS.filter(([d]) => (r.days || []).includes(d)).map(([, l]) => l).join(" ")} · ${r.fromTime} tot ${r.untilTime}`;
+function mySpotHtml(wins, n) {
+  const my = spotsOf(st.house);
+  if (!my.length) return `<div class="empty">Je hebt nog geen plek gekoppeld. <button class="btn sm ghost" data-action="goto" data-tab="instellingen">Plek koppelen</button></div>`;
+  const multi = my.length > 1, tag = (p) => (multi ? `<span class="pill neutral">${esc(mineLabel(p))}</span> ` : "");
+  const once = wins.filter(w => w.house === st.house && w.src === "once" && w.end > n).sort((a, b) => a.start - b.start);
+  const recs = st.recurring.filter(r => r.house === st.house);
+  let html = `<div class="subhead">Vrijgegeven</div>`;
+  if (!once.length && !recs.length) html += `<div class="empty">Je plek is niet vrijgegeven.</div>`;
+  html += once.map(w => `<div class="card is-free"><div class="big">${tag(w.spot)}${esc(range(w.start, w.end))}</div>${w.note ? `<div class="note">${esc(w.note)}</div>` : ""}
+    <div class="row"><button class="btn ghost sm" data-action="earlysheet" data-key="${w.key}">Aanpassen</button>${calBtn(calForRelease(w.spot, w.start, w.end))}</div></div>`).join("");
+  html += recs.map(r => `<div class="card is-free"><div class="big">${tag(r.spot)}${esc(recText(r))}</div>
+    <div class="row"><button class="btn ghost sm" data-action="recsheet" data-id="${r.id}">Aanpassen</button></div></div>`).join("");
+  // De knop staat er altijd, ook als je al iets hebt vrijgegeven.
+  html += `<button class="btn ghost block" data-action="releasesheet">${clockIcon}Mijn plek vrijgeven</button>`;
+  // Bezet door buren: lopende en komende claims, plus wat er de afgelopen dag is geannuleerd of eerder gestopt.
+  const claims = liveClaims().filter(c => my.includes(c.spot) && c.house !== st.house && c.until > n).sort((a, b) => a.from - b.from);
+  const log = (st.claimLog || []).filter(e => e.owner === st.house && e.house !== st.house && e.at > n - D);
+  const gone = log.filter(e => e.kind !== "change").map(e => ({ t: e.kind === "cancel" ? e.was[0] : e.at, html: `<div class="segrow is-gone" data-item="l-${e.id} c-${e.claim}"><i class="dot"></i><div><strong>Nr ${esc(e.house)} ${e.kind === "cancel" ? "heeft geannuleerd" : "is eerder weg"}${newPill(e.at)}</strong><span>${multi ? `${esc(mineLabel(e.spot))} · ` : ""}${e.kind === "cancel" ? `Was ${esc(range(e.was[0], e.was[1]))}` : `De claim liep tot ${esc(when(e.was[1]))}`}</span></div></div>` }));
+  const seen = new Set();
+  const rows = claims.map(c => {
+    const ch = log.filter(e => e.kind === "change" && e.claim === c.id).sort((a, b) => b.at - a.at)[0];
+    const first = !seen.has(c.house); seen.add(c.house);
+    const nieuw = c.by && c.by !== st.house ? c.createdAt : 0;
+    return { t: c.from, html: `<div class="segrow" data-item="c-${c.id}"><i class="dot claimed"></i><div><strong>Nr ${esc(c.house)}${c.from <= n ? " · nu" : ""}${newPill(Math.max(nieuw || 0, ch ? ch.at : 0))}</strong><span>${multi ? `${esc(mineLabel(c.spot))} · ` : ""}${esc(range(c.from, c.until))}${ch ? ` · aangepast, was ${esc(range(ch.was[0], ch.was[1]))}` : ""}</span></div>${first ? claimerWa(c) : ""}</div>` };
+  });
+  html += `<div class="subhead">Bezet door buren</div>`;
+  const all = [...rows, ...gone].sort((a, b) => a.t - b.t);
+  html += all.length ? `<div class="card seglist">${all.map(x => x.html).join("")}</div>` : `<div class="empty">Nog niemand.</div>`;
+  return html;
+}
+function activityBadge(wins) {
+  if (!st.house) return 0;
+  const n = now(), seen = seenStore.get(), my = spotsOf(st.house);
+  let k = 0;
+  if (my.length) k += st.requests.filter(r => r.until > n && !r.offeredSpot && r.house !== st.house && my.some(p => offerInfo(p, r, wins, n).ok)).length;
+  k += st.requests.filter(r => r.house === st.house && reqFit(r, wins)).length;
+  for (const c of st.claims) {
+    if (c.house === st.house && c.earlyReturn && (c.until > c.from ? c.until > n : c.earlyReturn > n - D)) k++;
+    else if (c.house === st.house && c.by && c.by !== st.house && c.createdAt > seen && c.until > n) k++;
+    else if (my.includes(c.spot) && c.house !== st.house && c.by && c.by !== st.house && c.createdAt > seen && c.until > n) k++;
+  }
+  k += (st.claimLog || []).filter(e => e.owner === st.house && e.house !== st.house && e.at > seen && e.at > n - D).length;
+  return k;
+}
+function renderActivity(wins) {
+  if (!st.house) { $("#actOthers").innerHTML = ""; $("#actMine").innerHTML = `<div class="empty">Je adres is onbekend. Vraag de beheerder om hulp.</div>`; $("#actSpot").innerHTML = ""; return; }
+  const n = now();
+  $("#actOthers").innerHTML = otherRequestsHtml(wins);
+  const reqs = st.requests.filter(r => r.house === st.house && !r.offeredSpot && r.until > n).sort((a, b) => a.from - b.from);
+  const claims = st.claims.filter(c => c.house === st.house && (c.until > c.from ? c.until > n : c.earlyReturn && c.earlyReturn > n - D))
+    .sort((a, b) => (b.earlyReturn ? 1 : 0) - (a.earlyReturn ? 1 : 0) || a.from - b.from);
+  $("#actMine").innerHTML = (!reqs.length && !claims.length
+    ? `<div class="empty">Je hebt nu geen verzoeken of claims.</div>`
+    : (reqs.length ? `<div class="subhead">Openstaand</div>${myRequestsHtml(reqs, wins)}` : "")
+      + (claims.length ? `<div class="subhead">Geregeld</div>${claims.map(c => myClaimCard(c, n)).join("")}` : ""))
+    // De knop staat er altijd, ook als je al een verzoek of claim hebt.
+    + `<button class="btn ghost block" data-action="requestsheet">Vraag om een plek</button>`;
+  $("#actSpotTitle").textContent = spotsOf(st.house).length > 1 ? "Jouw plekken" : "Jouw plek";
+  $("#actSpot").innerHTML = mySpotHtml(wins, n);
+  if (st.focus) focusItem(st.focus);
+  else if (st.flash && Date.now() < st.flash.until) document.querySelectorAll(`#activiteitView [data-item~="${CSS.escape(st.flash.id)}"]`).forEach(el => el.classList.add("focused"));
+}
+// Naar een ding springen (na een tik op een melding of op een dringende regel op Kaart).
+function focusItem(id) {
+  const el = document.querySelector(`#activiteitView [data-item~="${CSS.escape(id)}"]`);
+  if (!el) return;
+  st.focus = null;
+  st.flash = { id, until: Date.now() + 2500 };
+  el.scrollIntoView({ block: "center", behavior: "smooth" });
+  el.classList.add("focused");
+  setTimeout(() => document.querySelectorAll("#activiteitView .focused").forEach(x => x.classList.remove("focused")), 2600);
+}
+function goFocus(id) { st.focus = id; setTab("activiteit"); render(); setTimeout(() => st.focus && focusItem(st.focus), 50); }
 // Aanbieden kan als de plek in die periode niet door een ander geclaimd is.
 function canOffer(p, r) {
   return !liveClaims().some(c => c.spot === p && c.from < r.until && c.until > r.from);
@@ -918,7 +982,6 @@ function renderMine(wins) {
   $("#phonePanel").hidden = !st.house;
   if (!st.house) {
     $("#spotSetup").innerHTML = "";
-    $("#mine").innerHTML = `<div class="empty">Je adres is onbekend. Vraag de beheerder om hulp.</div>`;
     return;
   }
   if (!document.activeElement?.matches?.("#phone,#cname")) { $("#phone").value = me?.phone || ""; $("#cname").value = me?.name || ""; }
@@ -935,42 +998,12 @@ function renderMine(wins) {
   renderMap(wins, "#linkMap", "link");
   $("#chargerToggles").innerHTML = my.map(p => `<label class="toggle" for="ch_${p}"><span><strong>${esc(mineLabel(p))}</strong> heeft een openbare laadpaal die buren mogen gebruiken</span><input type="checkbox" id="ch_${p}" data-action="togglecharger" data-spot="${p}" ${hasCharger(p) ? "checked" : ""}></label>`).join("");
 
-  const n = now();
-  // Eenmalige vrijgaven allemaal; van de wekelijkse alleen de eerstvolgende dagen of als iemand geclaimd heeft.
-  const mineW = wins.filter(w => w.house === st.house && w.end > n && (w.src === "once" || w.start < n + 2 * D || claimsIn(w).length)).slice(0, 8);
-  const myClaims = liveClaims().filter(c => c.house === st.house && c.until > n).sort((a, b) => a.from - b.from);
-  const recs = st.recurring.filter(r => r.house === st.house);
-  const myReqs = st.requests.filter(r => r.house === st.house && !r.offeredSpot && r.until > n);
-  if (!mineW.length && !recs.length && !myClaims.length && !myReqs.length) {
-    $("#mine").innerHTML = `<div class="empty">Er loopt nu niets: geen vrijgave, claims of verzoeken.</div>`;
-    return;
-  }
-  let html = "";
-  if (mineW.length) html += `<div class="dayhead">${my.length > 1 ? "Jouw plekken" : "Jouw plek"}</div>` + mineW.map(w => {
-    const cs = claimsIn(w);
-    return `<div class="card ${cs.length ? "is-claimed" : "is-free"}">
-      <div class="big">${w.start > n ? `Vrij ${esc(range(w.start, w.end))}` : `Vrij tot ${esc(when(w.end))}`}</div>
-      <div class="row" style="gap:6px">${my.length > 1 ? `<span class="pill neutral">${esc(mineLabel(w.spot))}</span>` : ""}${w.src === "rec" ? `<span class="pill neutral">wekelijks</span>` : ""}
-      ${cs.length ? "" : `<span class="pill free">nog niet geclaimd</span>`}</div>
-      ${claimRows(cs)}
-      <div class="row"><button class="btn ghost sm" data-action="earlysheet" data-key="${w.key}">Aanpassen</button>${calBtn(calForRelease(w.spot, w.start, w.end))}</div></div>`;
-  }).join("");
-  if (recs.length) {
-    html += `<div class="dayhead">Wekelijks</div>` + recs.map(r => `<div class="card"><div class="head"><span class="pid">${esc(mineLabel(r.spot))}</span><span class="pill neutral">wekelijks</span></div>
-      <div class="when">${DAYS.filter(([d]) => (r.days || []).includes(d)).map(([, l]) => l).join(" ")} · ${esc(r.fromTime)} tot ${esc(r.untilTime)}</div>
-      <div class="row"><button class="btn ghost sm" data-action="recsheet" data-id="${r.id}">Aanpassen</button><button class="btn danger sm" data-action="stoprec" data-ref="${r.id}">Stop herhaling</button></div></div>`).join("");
-  }
-  if (myClaims.length) html += `<div class="dayhead">${myClaims.length > 1 ? "Jouw claims" : "Jouw claim"}</div>` + myClaims.map(c => { const r = reqOfClaim(c); return `<div class="card is-claimed"><div class="big">Plek van ${esc(spotNr(c.spot))}</div>
-    <div class="when">${esc(range(c.from, c.until))}</div>${r && r.note ? `<div class="note">Voor je verzoek: ${esc(r.note)}</div>` : ""}
-    <div class="row">${c.from <= n ? `<button class="btn ghost sm" data-action="unclaim" data-id="${c.id}" data-spot="${c.spot}">Ik ben weg</button>` : ""}<button class="btn ghost sm" data-action="claimedit" data-id="${c.id}" data-spot="${c.spot}">Aanpassen</button>${calBtn(calForClaim(c))}${waBtns(c.owner, msg("eigenaarStaat", { tijd: mRange(c.from, c.until) }))}${bezoekBtn("bezoek", { ...spotVars(c.spot), tijd: mRange(c.from, c.until) })}</div></div>`; }).join("");
-  if (myReqs.length) html += `<div class="dayhead">${myReqs.length > 1 ? "Jouw verzoeken" : "Jouw verzoek"}</div>` + myRequestsHtml(wins);
-  $("#mine").innerHTML = html;
 }
 
 function render() {
   if (!st.member) return;
   const wins = windows();
-  for (const f of [renderBanner, () => renderNotices(wins), renderMoment, () => renderMap(wins), () => renderOptions(wins), () => renderMine(wins), renderBuurt, renderBeheerder]) {
+  for (const f of [renderBanner, () => renderNotices(wins), renderMoment, () => renderMap(wins), () => renderOptions(wins), () => renderMine(wins), renderBuurt, renderBeheerder, renderPush, () => renderActivity(wins)]) {
     try { f(); } catch (e) { console.error(e); logError("scherm", e); }
   }
   $("#accountId").textContent = st.user ? st.user.uid : "";
@@ -985,17 +1018,20 @@ function render() {
 const TWO_SPOTS = { "27": 2 };
 function myContact() { return ((st.phones[st.house] || {}).contacts || {})[st.user.uid]; }
 function maybeOnboard() {
-  if (!st.member || st.ob || !st.house || !st.spotsLoaded || !st.phonesLoaded) return;
+  if (!st.member || st.ob || !st.house || !st.spotsLoaded || !st.phonesLoaded || st.pushSupport === undefined) return;
   const hasSpot = spotsOf(st.house).length > 0;
   const needWa = !st.member.waAsked && !myContact();
   let steps;
   // Wie al langer lid is (van voor de rondleiding) en een plek heeft, krijgt geen welkom als huisgenoot.
   const fresh = (st.member.createdAt || 0) > now() - 2 * D;
   const needHome = !st.member.homeAsked && !isStandalone();
-  if (!st.member.onboarded) steps = !hasSpot ? ["spot", "charger", "wa", "home"] : fresh ? ["housemate", "wa", "home"] : ["wa", "home"];
-  else steps = ["wa", "home"];
+  // Meldingen vragen we één keer, alleen als dit toestel ze kan ontvangen (op een iPhone pas vanaf het beginscherm).
+  const needPush = !st.member.pushAsked && st.pushSupport === "ok" && Notification.permission === "default";
+  if (!st.member.onboarded) steps = !hasSpot ? ["spot", "charger", "wa", "home", "push"] : fresh ? ["housemate", "wa", "home", "push"] : ["wa", "home", "push"];
+  else steps = ["wa", "home", "push"];
   if (!needWa) steps = steps.filter(x => x !== "wa");
   if (!needHome) steps = steps.filter(x => x !== "home");
+  if (!needPush) steps = steps.filter(x => x !== "push");
   if (!steps.length) { if (!st.member.onboarded) saveMember({ onboarded: true }); return; }
   st.ob = { steps, i: 0 };
   renderOnboard();
@@ -1010,7 +1046,7 @@ function renderOnboard() {
   const dots = ob.steps.length > 1 ? `<div class="obsteps" aria-label="Stap ${ob.i + 1} van ${ob.steps.length}">${ob.steps.map((_, i) => `<i class="${i <= ob.i ? "on" : ""}"></i>`).join("")}</div>` : "";
   // Bestaande buren krijgen geen "welkom", alleen een titel per stap.
   const welcome = ["spot", "housemate"].includes(ob.steps[0]);
-  const title = welcome ? "Welkom bij Parkeren Jutfasehof" : step === "wa" ? "Bereikbaar via WhatsApp?" : "Zet de app op je beginscherm";
+  const title = welcome ? "Welkom bij Parkeren Jutfasehof" : step === "wa" ? "Bereikbaar via WhatsApp?" : step === "push" ? "Meldingen op je telefoon?" : "Zet de app op je beginscherm";
   let body = "";
   if (step === "spot") {
     const need = TWO_SPOTS[st.house] || 1;
@@ -1024,6 +1060,11 @@ function renderOnboard() {
   } else if (step === "charger") {
     body = `${dots}<p style="margin:0">Heeft je plek een <strong>openbare laadpaal</strong> die buren mogen gebruiken?</p>
       <div class="row"><button class="btn" data-action="obcharger" data-v="1">Ja</button><button class="btn ghost" data-action="obcharger" data-v="0">Nee</button></div>`;
+  } else if (step === "push") {
+    body = `${dots}${welcome ? `<p style="margin:0"><strong>Meldingen op je telefoon?</strong></p>` : ""}
+      <p class="muted" style="margin:0">Dan hoor je het meteen als een buur een plek zoekt, als iemand je plek claimt of als je claim bijna afloopt. Ook als de app dicht is.</p>
+      <p class="muted small" style="margin:0">Tussen 22:00 en 08:00 blijft het stil. Welke meldingen je krijgt, kies je later bij Instellingen, onder Meldingen.</p>
+      <div class="row"><button class="btn" data-action="obpush" data-v="1">Zet aan</button><button class="btn ghost" data-action="obpush" data-v="0">Liever niet</button></div>`;
   } else if (step === "home") {
     const os = deviceOs();
     body = `${dots}${welcome ? `<p style="margin:0"><strong>Zet de app op je beginscherm</strong></p>` : ""}
@@ -1075,9 +1116,113 @@ function obFinish() {
   if (spotsOf(st.house).length) fields.onboarded = true;
   if (ob.waDone || ob.steps.includes("wa") && ob.i >= ob.steps.indexOf("wa")) fields.waAsked = true;
   if (ob.steps.includes("home") && ob.i >= ob.steps.indexOf("home")) fields.homeAsked = true;
+  if (ob.steps.includes("push") && ob.i >= ob.steps.indexOf("push")) fields.pushAsked = true;
   if (Object.keys(fields).length) saveMember(fields);
   closeSheet();
   if (fields.onboarded && ob.i >= ob.steps.length) toast("Klaar! Je kunt nu je plek vrijgeven of om een plek vragen.");
+}
+
+/* ---------- pushmeldingen ---------- */
+// Per bewoner: welke soorten meldingen (members.push). Per toestel: een adres voor meldingen (members.pushTokens).
+// Het versturen doet de servercode in Firebase (map functions).
+const PUSH_TYPES = [
+  ["verzoek", "Een buur zoekt een plek", true],
+  ["claim", "Iemand claimt je plek", true],
+  ["wijziging", "Een claim op je plek verandert", true],
+  ["geregeld", "Je verzoek is geregeld of er is een plek vrij", true],
+  ["bijnaAf", "Je claim loopt over een kwartier af", true],
+  ["eerderTerug", "De eigenaar komt eerder terug", true],
+  ["buurtteller", "Buurtteller: mijlpalen", false],
+];
+function pushPrefs() {
+  const p = (st.member && st.member.push) || {}, types = {};
+  for (const [k, , d] of PUSH_TYPES) types[k] = p.types && k in p.types ? !!p.types[k] : d;
+  return { types, stil: p.stil !== false };
+}
+async function detectPush() {
+  let s = "ok";
+  if (!cfg.vapidKey) s = "config";
+  else if (!("serviceWorker" in navigator) || !("Notification" in window) || !("PushManager" in window)) s = deviceOs() === "ios" && !isStandalone() ? "ios" : "nee";
+  else { try { if (!(await isSupported())) s = "nee"; } catch { s = "nee"; } }
+  st.pushSupport = s;
+  if (s === "ok") refreshPush();
+  render();
+}
+function tokenKey(t) { let h = 5381; for (let i = 0; i < t.length; i++) h = ((h * 33) ^ t.charCodeAt(i)) >>> 0; return "t" + h.toString(36) + t.length.toString(36); }
+const localPushKey = { get() { try { return localStorage.getItem("pz_pushkey"); } catch { return null; } }, set(v) { try { v ? localStorage.setItem("pz_pushkey", v) : localStorage.removeItem("pz_pushkey"); } catch {} } };
+let msgr = null, swReg = null;
+async function swActive(reg) {
+  if (reg.active) return;
+  const w = reg.installing || reg.waiting; if (!w) return;
+  await new Promise(r => { w.addEventListener("statechange", () => { if (w.state === "activated") r(); }); setTimeout(r, 8000); });
+}
+async function pushToken() {
+  if (!swReg) { swReg = await navigator.serviceWorker.register(`firebase-messaging-sw.js?cfg=${encodeURIComponent(JSON.stringify(firebaseConfig))}`, { scope: "./" }); await swActive(swReg); }
+  if (!msgr) {
+    msgr = getMessaging(fbApp);
+    // App open: geen systeemmelding, wel een korte melding in beeld.
+    onMessage(msgr, (m) => { const n = m.notification || {}; toast([n.title, n.body].filter(Boolean).join(". ")); });
+  }
+  return getToken(msgr, { vapidKey: cfg.vapidKey, serviceWorkerRegistration: swReg });
+}
+const pushOnHere = () => st.pushSupport === "ok" && typeof Notification !== "undefined" && Notification.permission === "granted" && !!localPushKey.get() && !!((st.member && st.member.pushTokens) || {})[localPushKey.get()];
+async function saveToken(t) {
+  const k = tokenKey(t), old = localPushKey.get(), ref = doc(fs, "members", st.user.uid);
+  await updateDoc(ref, new FieldPath("pushTokens", k), { t, at: now(), os: deviceOs() });
+  if (old && old !== k) await updateDoc(ref, new FieldPath("pushTokens", old), deleteField()).catch(() => {});
+  st.member.pushTokens = { ...(st.member.pushTokens || {}), [k]: { t } };
+  if (old && old !== k) delete st.member.pushTokens[old];
+  localPushKey.set(k);
+}
+// Bij het openen: adressen kunnen veranderen, dus even bijwerken.
+async function refreshPush() {
+  try { if (Notification.permission === "granted" && localPushKey.get()) { const t = await pushToken(); if (t && tokenKey(t) !== localPushKey.get()) await saveToken(t); } }
+  catch (e) { console.warn("push", e); }
+}
+async function pushOn() {
+  if (st.pushSupport !== "ok") { renderPush(); return false; }
+  try {
+    const perm = await Notification.requestPermission();
+    if (perm !== "granted") { toast("Je hebt meldingen niet toegestaan."); renderPush(); return false; }
+    const t = await pushToken(); if (!t) throw new Error("geen token");
+    await saveToken(t);
+    if (!st.member.pushAsked) await saveMember({ pushAsked: true });
+    toast("Meldingen staan aan op dit toestel."); renderPush(); return true;
+  } catch (e) { console.warn(e); logError("meldingen aanzetten", e); toast("Meldingen aanzetten lukte niet. Probeer het later nog eens."); renderPush(); return false; }
+}
+async function pushOff() {
+  const k = localPushKey.get();
+  try { if (msgr || Notification.permission === "granted") { await pushToken(); await deleteToken(msgr); } } catch (e) { console.warn(e); }
+  if (k) { await guard(() => updateDoc(doc(fs, "members", st.user.uid), new FieldPath("pushTokens", k), deleteField())); if (st.member.pushTokens) delete st.member.pushTokens[k]; }
+  localPushKey.set(null);
+  toast("Meldingen staan uit op dit toestel."); renderPush();
+}
+async function pushPref(path, on) {
+  const ref = doc(fs, "members", st.user.uid);
+  if (await guard(() => updateDoc(ref, new FieldPath("push", ...path), on))) {
+    st.member.push = st.member.push || {};
+    if (path[0] === "types") { st.member.push.types = { ...(st.member.push.types || {}), [path[1]]: on }; } else st.member.push[path[0]] = on;
+  }
+}
+function renderPush() {
+  const box = $("#pushBox"); if (!box || !st.member) return;
+  if (box.contains(document.activeElement) && document.activeElement.matches("input")) return;
+  const s = st.pushSupport, on = pushOnHere(), pr = pushPrefs();
+  // Zonder sleutel voor meldingen (nog niet aangezet) tonen we het blok helemaal niet.
+  const grp = $("#pushGroup"); if (grp) grp.hidden = s === "config" || s === undefined;
+  const perm = typeof Notification !== "undefined" ? Notification.permission : "default";
+  $("#valPush").textContent = s === "ok" ? (on ? "aan" : "uit") : "";
+  let top = "";
+  if (s === undefined) top = `<p class="muted small" style="margin:0">Even kijken of dit toestel meldingen kan ontvangen…</p>`;
+  else if (s === "config") top = `<p class="muted small" style="margin:0">Meldingen zijn nog niet ingesteld voor deze app.</p>`;
+  else if (s === "ios") top = `<p style="margin:0">Op een iPhone werken meldingen alleen als de app op je beginscherm staat. Zet hem daar eerst op (zie Hulp) en open hem daarna vanaf je beginscherm.</p>`;
+  else if (s === "nee") top = `<p style="margin:0">Deze browser kan geen meldingen ontvangen. Gebruik op Android Chrome, en op een iPhone de app vanaf je beginscherm.</p>`;
+  else if (perm === "denied") top = `<p style="margin:0">Je hebt meldingen voor deze app geblokkeerd. Zet ze weer aan in de instellingen van je telefoon of browser, en kom dan hier terug.</p>`;
+  else top = `<div class="setrow"><span>${on ? "<strong>Aan</strong> op dit toestel" : "Uit op dit toestel"}</span>${on ? `<button class="btn ghost sm" data-action="pushoff">Zet uit</button>` : `<button class="btn sm" data-action="pushon">Zet aan</button>`}</div>`;
+  if (s === undefined || s === "config") { box.innerHTML = top; return; }
+  box.innerHTML = top + `<p class="muted small" style="margin:0">Welke meldingen wil je krijgen? Dit geldt voor al je toestellen.</p>`
+    + PUSH_TYPES.map(([k, l]) => `<label class="toggle" for="pt_${k}"><span>${esc(l)}</span><input type="checkbox" id="pt_${k}" data-action="pushtype" data-k="${k}" ${pr.types[k] ? "checked" : ""}></label>`).join("")
+    + `<label class="toggle" for="pt_stil"><span><strong>Stil tussen 22:00 en 08:00</strong><br><span class="muted small">Behalve als de eigenaar eerder terugkomt.</span></span><input type="checkbox" id="pt_stil" data-action="pushstil" ${pr.stil ? "checked" : ""}></label>`;
 }
 
 /* ---------- beheer (alleen voor beheerders) ---------- */
@@ -1206,7 +1351,7 @@ function spotSheet(p) {
   openSheet(own ? `Plek van nr ${spotName(p)}` : "Plek zonder adres", `<div class="row"><span class="muted">${own ? `${STREET} ${esc(own)}` : "Nog niet aan een woning gekoppeld"}</span>${hasCharger(p) ? boltPill : ""}</div>
     ${status}
     ${!own && st.house ? `<button class="btn block" data-action="linkspot" data-spot="${p}">Dit is mijn plek</button>` : ""}
-    ${mine ? `<button class="btn block" data-action="releasesheet" data-spot="${p}">${clockIcon}Plek vrijgeven</button>` : ""}
+    ${mine ? `<button class="btn block" data-action="releasesheet" data-spot="${p}">${clockIcon}Mijn plek vrijgeven</button>` : ""}
     <div class="dayhead">Gepland</div>
     ${rows.length ? `<div class="list">${rows.map(r => `<div class="card seg">${r}</div>`).join("")}</div>` : `<div class="empty">Geen vrijgaven gepland.</div>`}`);
 }
@@ -1236,7 +1381,7 @@ function earlySheet(key) {
   earlyVal = w.end;
   openSheet(spotsOf(st.house).length > 1 ? `Vrijgave plek ${spotName(w.spot)} aanpassen` : "Vrijgave aanpassen", `
     <div class="when">Vrijgegeven ${esc(range(w.start, w.end))}</div>
-    ${cs.length ? `<div class="notice amber"><span>Geclaimd door ${cs.map(c => `nr ${esc(c.house)} (${esc(range(c.from, c.until))})`).join(", ")}. Zij zien je wijziging bovenaan in de app.</span></div>` : ""}
+    ${cs.length ? `<div class="notice amber"><span>Bezet door ${cs.map(c => `nr ${esc(c.house)} (${esc(range(c.from, c.until))})`).join(", ")}. Zij zien je wijziging bovenaan in de app.</span></div>` : ""}
     <div id="earlyTF"></div>
     ${w.src === "once" ? `<p class="muted small" style="margin:0">Je kunt de eindtijd eerder of later zetten.</p>` : `<p class="muted small" style="margin:0">Dit geldt alleen voor deze keer. De wekelijkse herhaling stop je bij Activiteit, onder Van jou.</p>`}
     <div class="err" id="eErr" hidden></div>
@@ -1362,6 +1507,7 @@ function afterRelease(txt, merged, cal, spots, span) {
   openSheet("Vrijgegeven", `<div class="notice green"><span>${esc(txt)}.${merged ? " Samengevoegd met je eerdere vrijgave." : ""}</span></div>
     ${helpHtml(spots || [], span)}
     ${cal ? calBtn(cal, "btn ghost block") : ""}
+    ${whereHint(spotsOf(st.house).length > 1 ? "Jouw plekken" : "Jouw plek")}
     <button class="btn ghost block" data-action="closesheet">Klaar</button>`);
   render();
 }
@@ -1383,7 +1529,7 @@ async function doClaim(w, f, u, req = null) {
   await mutateClaims(w.spot, (items) => {
     const clash = items.find(c => c.house && c.until > c.from && c.from < u && c.until > f);
     if (clash) throw new UserError(`Nr ${clash.house} heeft deze plek al ${range(clash.from, clash.until)}. Kies een andere tijd.`);
-    items.push({ id: rid(), owner: w.house, windowStart: w.start, windowEnd: w.end, house: st.house, from: f, until: u, earlyReturn: null, req, createdAt: now() });
+    items.push({ id: rid(), owner: w.house, windowStart: w.start, windowEnd: w.end, house: st.house, from: f, until: u, earlyReturn: null, req, by: st.house, createdAt: now() });
   });
   bumpStats({ c: 1, min: (u - f) / MIN });
 }
@@ -1394,6 +1540,7 @@ function claimDoneHtml(w, f, u, reqId) {
     ${calBtn(calForClaim({ spot: w.spot, until: u }), "btn ghost block")}
     ${btns ? `<p class="muted" style="margin:0">Laat nr ${esc(w.house)} het weten:</p>${btns}` : `<p class="muted" style="margin:0">Nr ${esc(w.house)} heeft geen WhatsApp-nummer ingevuld, maar ziet je claim in de app.</p>`}
     <p class="muted" style="margin:0">Komt er bezoek? Stuur de tijd en de route:</p>${bezoekBtn("bezoek", { ...spotVars(w.spot), tijd: mRange(f, u) })}
+    ${whereHint("Jouw verzoeken en claims")}
     <button class="btn ghost block" data-action="closesheet">Klaar</button>`;
 }
 // "Claim voor deze periode": in één keer precies de gevraagde tijd claimen.
@@ -1491,7 +1638,7 @@ async function unclaim(id, spot, quiet) {
   if (await guard(() => mutateClaims(spot, (items, log) => {
     const i = items.findIndex(c => c.id === id); if (i < 0) return;
     const c = items[i];
-    if (c.earlyReturn) { items.splice(i, 1); return; }
+    if (!(c.until > c.from)) { items.splice(i, 1); return; }
     if (c.from > now()) { items.splice(i, 1); adj = { c: -1, min: -(c.until - c.from) / MIN, house: c.house, at: c.createdAt }; log.push(logItem(c, "cancel", null)); }
     else { const u = Math.max(c.from, now()); adj = { min: -(c.until - u) / MIN, house: c.house, at: c.createdAt }; if (c.until - u >= Q) log.push(logItem(c, "stop", [c.from, u])); c.until = u; }
   }))) { if (adj) bumpStats(adj); if (r) await guard(() => deleteDoc(doc(fs, "requests", r.id))); if (!quiet) toast("De plek is weer vrij."); render(); return true; }
@@ -1600,6 +1747,7 @@ async function submitRequest(ev, rr) {
 async function postRequest(from, until, note) {
   if (await guard(() => addDoc(collection(fs, "requests"), { house: st.house, from, until, note, offeredBy: null, offeredSpot: null, createdAt: now() }))) {
     openSheet("Verzoek geplaatst", `<p style="margin:0">Buren zien je verzoek in de app. Deel het ook in de buurtgroep, dan ziet iedereen het sneller.</p>
+      ${whereHint("Jouw verzoeken en claims")}
       <a class="btn wa block" href="${esc(waShare(groupMsg(from, until, note)))}" target="_blank" rel="noopener">${waIcon}App de buurtgroep</a>
       <button class="btn ghost block" data-action="closesheet">Klaar</button>`);
   }
@@ -1616,13 +1764,14 @@ async function offer(id, p) {
     await mutateClaims(p, (items) => {
       const clash = items.find(c => c.house && c.until > c.from && c.from < until && c.until > from);
       if (clash) throw new UserError(`Nr ${clash.house} heeft je plek in die periode al geclaimd.`);
-      items.push({ id: rid(), owner: st.house, windowStart: from, windowEnd: until, house: r.house, from, until, earlyReturn: null, req: id, createdAt: now() });
+      items.push({ id: rid(), owner: st.house, windowStart: from, windowEnd: until, house: r.house, from, until, earlyReturn: null, req: id, by: st.house, createdAt: now() });
     });
     await updateDoc(doc(fs, "requests", id), { offeredBy: st.house, offeredSpot: p });
   });
   if (ok) bumpStats({ c: 1, min: (until - from) / MIN, house: r.house });
   if (ok) openSheet("Aangeboden", `<div class="notice green"><span>Je plek staat klaar voor nr ${esc(r.house)}, ${esc(range(from, until))}.</span></div>
     ${waBtns(r.house, msg("aangeboden", { tijd: mRange(from, until) }))}
+    ${whereHint(`${spotsOf(st.house).length > 1 ? "Jouw plekken" : "Jouw plek"}, bij Bezet door buren`)}
     <button class="btn ghost block" data-action="closesheet">Klaar</button>`);
 }
 async function ackOffer(id) { await guard(() => updateDoc(doc(fs, "requests", id), { ackOffered: true })); }
@@ -1806,12 +1955,16 @@ async function delAccount(el) {
 const TABS = ["kaart", "activiteit", "instellingen"];
 function setTab(t) {
   if (!TABS.includes(t)) t = "kaart";
+  // Activiteit openen: wat je nu ziet, telt daarna als gezien. Labels "nieuw" blijven staan zolang je hier bent.
+  if (t === "activiteit" && st.tab !== "activiteit") { st.seenBase = seenStore.get(); seenStore.set(now()); }
+  if (t !== "activiteit" && st.tab === "activiteit") { seenStore.set(now()); st.seenBase = null; }
   st.tab = t;
   document.querySelectorAll("section[data-tab]").forEach(s => s.hidden = s.dataset.tab !== t);
   document.querySelectorAll("#tabs button").forEach(b => b.setAttribute("aria-selected", b.dataset.tab === t));
   try { history.replaceState(null, "", "#" + t); } catch {}
   window.scrollTo({ top: 0 });
   if (t === "instellingen" && st.member) checkAdmin();
+  if (st.member) render();
 }
 
 /* ---------- inloggen en lid worden ---------- */
@@ -1897,12 +2050,18 @@ async function enterApp() {
   st.member = snap.data();
   st.house = HOUSES.includes(st.member.house) ? st.member.house : null;
   showScreen("app");
-  setTab((location.hash || "").slice(1) || "kaart");
+  if (!seenStore.get()) seenStore.set(now());
+  const [hTab, hItem] = (location.hash || "").slice(1).split(":");
+  setTab(hTab || "kaart");
+  if (hItem) st.focus = hItem;
   if (!$("#momentBtn")) mountMoment();
   subscribe();
   render();
   checkAdmin();
+  if (st.pushSupport === undefined) detectPush();
 }
+// Een melding opent de app op het juiste tabblad (bijv. ...#activiteit).
+window.addEventListener("hashchange", () => { const [t, item] = (location.hash || "").slice(1).split(":"); if (!st.member || !TABS.includes(t)) return; if (item) goFocus(item); else if (t !== st.tab) setTab(t); });
 function subscribe() {
   if (st.live) return;
   st.live = true;
@@ -1960,6 +2119,7 @@ document.addEventListener("click", (e) => {
   if (el.tagName === "A") e.preventDefault();
   switch (a) {
     case "goto": closeSheet(); setTab(d.tab); break;
+    case "focus": goFocus(d.item); break;
     case "moment": setMoment(d.v ? Number(d.v) : null); break;
     case "spot": spotSheet(d.spot); break;
     case "claimsheet": claimSheet(d.key, d.from ? Number(d.from) : null); break;
@@ -1999,6 +2159,11 @@ document.addEventListener("click", (e) => {
     case "unlinkspot": closeSheet(); linkSpot(d.spot); break;
     case "linktap": linkTap(d.spot); break;
     case "togglecharger": setCharger(d.spot, el.checked); break;
+    case "pushon": pushOn(); break;
+    case "pushoff": pushOff(); break;
+    case "pushtype": pushPref(["types", d.k], el.checked); break;
+    case "pushstil": pushPref(["stil"], el.checked); break;
+    case "obpush": if (d.v === "1") { pushOn().finally(() => { if (st.ob) { st.ob.pushDone = true; obNext(); } }); } else obNext(); break;
     case "onlycharger": st.onlyCharger = !st.onlyCharger; render(); break;
     case "savephone": savePhone(false); break;
     case "delphone": savePhone(true); break;

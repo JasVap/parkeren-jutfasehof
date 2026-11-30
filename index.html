@@ -198,6 +198,18 @@ textarea { background: var(--surface-2); border: 1px solid var(--line); border-r
 .wabubble { background: var(--wa-bubble); color: var(--wa-ink); border-radius: 10px 10px 10px 2px; padding: 10px 12px; font-size: 15px; line-height: 1.45; overflow-wrap: anywhere; box-shadow: 0 1px 1px rgba(0,0,0,.12); }
 .errrow { display: grid; gap: 2px; padding: 8px 0; border-bottom: 1px solid var(--line); font-size: 14px; overflow-wrap: anywhere; }
 details.sub > summary { cursor: pointer; font-weight: 600; font-size: 15px; }
+.subhead { font-family: var(--display); font-weight: 600; font-size: 13px; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); margin-top: 4px; }
+.pill.new { background: var(--sign); color: var(--sign-ink); font-size: 12px; padding: 1px 7px; vertical-align: middle; }
+.lab { border-left: 3px solid var(--line); background: var(--surface-2); border-radius: 8px; padding: 8px 10px; font-size: 15px; }
+.lab.green { border-color: var(--free); background: var(--free-soft); }
+.lab.amber { border-color: var(--claimed); background: var(--claimed-soft); }
+.lab.red { border-color: var(--warn); background: var(--warn-soft); }
+.card.is-gone > .big, .card.is-gone > .when, .segrow.is-gone > div { opacity: .7; }
+.segrow.is-gone strong { text-decoration: none; }
+.dot { width: 10px; height: 10px; border-radius: 50%; background: var(--own); flex: none; }
+.card.seglist { display: grid; gap: 10px; }
+button.notice.linkrow { display: grid; gap: 2px; width: 100%; text-align: left; font: inherit; color: inherit; cursor: pointer; }
+.focused { box-shadow: 0 0 0 3px var(--sign); transition: box-shadow .6s; }
 .smallwa { display: flex; flex-wrap: wrap; gap: 6px; justify-content: flex-end; margin-left: auto; }
 .card .segrow + .segrow, .card .row + .segrow { margin-top: 2px; }
 .segrow { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; }
@@ -388,8 +400,8 @@ input[type="email"], input[type="password"] { background: var(--surface-2); bord
           <div class="mapbox" id="map"></div>
           <div class="legend">
             <span><i class="lg-free"></i>Vrij</span>
-            <span><i class="lg-claimed"></i>Geclaimd</span>
-            <span><i class="lg-own"></i>Eigenaar</span>
+            <span><i class="lg-claimed"></i>Bezet</span>
+            <span><i class="lg-own"></i>Eigenaar zelf</span>
             <span><i class="lg-unknown"></i>Niet gekoppeld</span>
             <span><svg viewBox="0 0 12 20" aria-hidden="true"><path class="bolt" d="M8 0L0 11h5l-2 9 9-12H7z"/></svg>Openbare laadpaal</span>
           </div>
@@ -414,16 +426,20 @@ input[type="email"], input[type="password"] { background: var(--surface-2); bord
 
   <!-- ACTIVITEIT -->
   <section data-tab="activiteit" hidden>
-    <div class="panel buurtB" id="buurtB"></div>
-    <div class="grid2">
+    <div id="activiteitView" class="flat">
       <div class="panel">
-        <h2>Voor jou</h2>
-        <div class="list" id="forYou"></div>
+        <h2>Buren zoeken een plek</h2>
+        <div class="list" id="actOthers"></div>
       </div>
       <div class="panel">
-        <h2>Van jou</h2>
-        <div class="list" id="mine"></div>
+        <h2>Jouw verzoeken en claims</h2>
+        <div class="list" id="actMine"></div>
       </div>
+      <div class="panel">
+        <h2 id="actSpotTitle">Jouw plek</h2>
+        <div class="list" id="actSpot"></div>
+      </div>
+      <div class="panel buurtB" id="buurtB"></div>
     </div>
   </section>
 
@@ -451,6 +467,14 @@ input[type="email"], input[type="password"] { background: var(--surface-2); bord
         <div class="set static" id="setMates" hidden><summary><span class="lab" id="labMates">Ook op dit adres</span><span class="val" id="valMates"></span></summary></div>
       </div>
       <div class="muted small setnote adresnote" id="adresNote">Verhuisd of verkeerd adres? Vraag de beheerder het aan te passen.</div>
+
+      <div id="pushGroup" hidden>
+      <div class="eyebrow">Meldingen</div>
+      <div class="panel setgroup">
+        <details class="set" id="setPush"><summary><span class="lab">Meldingen op je telefoon</span><span class="val" id="valPush"></span></summary>
+          <div class="setbody" id="pushBox"></div></details>
+      </div>
+      </div>
 
       <div class="eyebrow">Hulp</div>
       <div class="panel setgroup">
@@ -536,6 +560,6 @@ input[type="email"], input[type="password"] { background: var(--surface-2); bord
 <div class="toast" id="toast" hidden role="status"></div>
 
 <div id="updateBar" class="updatebar" hidden role="status"><span>Er is een nieuwe versie van de app.</span><button class="btn sm" data-action="reload">Vernieuwen</button></div>
-<script type="module" src="app.js?v=7.4"></script>
+<script type="module" src="app.js?v=7.6.2"></script>
 </body>
 </html>
