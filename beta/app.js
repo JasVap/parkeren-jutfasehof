@@ -26,7 +26,7 @@ const HOUSES = ["15","17","19","21","23","25","27","32","34","36","38"];
 const SPOTS = ["P08","P09","P10","P11","P12","P13","P14","P15","P16","P17","P18","P19"];
 const DAYS = [[1,"ma"],[2,"di"],[3,"wo"],[4,"do"],[5,"vr"],[6,"za"],[0,"zo"]];
 const MIN = 60e3, H = 60 * MIN, D = 24 * H, Q = 15 * MIN;
-const APP_VERSION = "7.6";
+const APP_VERSION = "7.7";
 const KEEP_DAYS = 30; // oudere vrijgaven, claims en verzoeken worden opgeruimd
 
 const st = {
@@ -610,7 +610,7 @@ function renderOptions(wins) {
     html = free.map(([p, s]) => {
       const mine = st.house && s.w.house === st.house;
       const canClaim = !mine && st.house && s.freeUntil > now();
-      return `<div class="card is-free optcard"><div class="optmain">
+      return `<div class="card is-free optcard tap" ${tapSpot(p)} aria-label="Planning van ${esc(mine ? "jouw plek" : plekVan(p))}"><div class="optmain">
           <div class="big">vrij tot ${esc(when(s.freeUntil))}</div>
           <div class="sub">${mine ? "jouw plek" : `plek van ${esc(spotNr(p))}`}${hasCharger(p) ? ` ${boltPill}` : ""}${s.w.src === "rec" ? ` <span class="pill neutral">wekelijks</span>` : ""}</div>
           ${s.w.note ? `<div class="note">${esc(s.w.note)}</div>` : ""}</div>
@@ -813,7 +813,7 @@ function renderBuurt() {
   const t = now(), m = st.stats[monthKey(t)] || {}, cl = m.claims || 0;
   const a = $("#buurtA");
   a.hidden = !cl;
-  a.innerHTML = `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 20s-7-4.4-7-10a4 4 0 0 1 7-2.6A4 4 0 0 1 19 10c0 5.6-7 10-7 10z"/></svg><span>Deze maand <strong>${cl} keer</strong> een plek gedeeld in de buurt</span>`;
+  a.innerHTML = `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 20s-7-4.4-7-10a4 4 0 0 1 7-2.6A4 4 0 0 1 19 10c0 5.6-7 10-7 10z"/></svg><span>Deze maand <strong>${cl} keer</strong> een plek gedeeld in de buurt ›</span>`;
   // Balkjes per week van deze maand.
   const d0 = new Date(t), y = d0.getFullYear(), mo = d0.getMonth(), last = new Date(y, mo + 1, 0).getDate();
   const weeks = [];
@@ -841,7 +841,9 @@ const seenStore = {
 };
 const isNew = (t) => !!t && t > (st.seenBase ?? seenStore.get());
 const newPill = (t) => (isNew(t) ? ` <span class="pill new">nieuw</span>` : "");
-const lab = (kind, html) => `<div class="lab ${kind}">${html}</div>`;
+const lab = (kind, html, attrs = "") => `<div class="lab ${kind}"${attrs ? " " + attrs : ""}>${html}</div>`;
+// Alles wat over één plek gaat, opent bij een tik de planning van die plek (net als op de kaart).
+const tapSpot = (p) => `data-action="spot" data-spot="${p}" role="button" tabindex="0"`;
 const plekNaam = (p) => (spotsOf(st.house).length > 1 ? `plek ${esc(spotName(p))}` : "je plek");
 
 // Kan ik deze buur helpen met plek p? null = nee (een ander staat er dan al).
@@ -870,7 +872,7 @@ function requestsListSheet() { openSheet("Buren zoeken een plek", `<div class="l
 function myRequestsHtml(list, wins) {
   return list.map(r => { const fit = reqFit(r, wins); return `<div class="card" data-item="q-${r.id}"><div class="big">${esc(range(r.from, r.until))}</div>
     ${r.note ? `<div class="note">${esc(r.note)}</div>` : ""}
-    ${fit ? lab("green", `<strong>Er is nu een plek vrij:</strong> ${esc(plekVan(fit.w.spot))}${hasCharger(fit.w.spot) ? " · laadpaal" : ""}<div class="row" style="margin-top:6px">${fitBtn(fit.w, fit.a, r.until, r.id)}</div>`) : ""}
+    ${fit ? lab("green tap", `<strong>Er is nu een plek vrij:</strong> ${esc(plekVan(fit.w.spot))}${hasCharger(fit.w.spot) ? " · laadpaal" : ""} ›<div class="row" style="margin-top:6px">${fitBtn(fit.w, fit.a, r.until, r.id)}</div>`, tapSpot(fit.w.spot)) : ""}
     <div class="row"><button class="btn ghost sm" data-action="reqedit" data-id="${r.id}">Aanpassen</button><button class="btn ghost sm" data-action="delreq" data-id="${r.id}">Annuleren</button>
     <a class="btn wa sm" href="${esc(waShare(groupMsg(r.from, r.until, r.note)))}" target="_blank" rel="noopener">${waIcon}App de buurtgroep</a></div></div>`; }).join("");
 }
@@ -885,33 +887,35 @@ function myClaimCard(c, n) {
   if (by) labels += lab("green", `Geregeld door nr ${esc(by)}${newPill(c.createdAt)}`);
   const via = r ? `<div class="note">Via je verzoek${r.note ? `: ${esc(r.note)}` : ""}</div>` : "";
   const bezoek = gone ? bezoekBtn("bezoekVervalt", spotVars(c.spot)) : c.earlyReturn ? bezoekBtn("bezoekWeg", { ...spotVars(c.spot), eindtijd: when(c.earlyReturn) }) : bezoekBtn("bezoek", { ...spotVars(c.spot), tijd: mRange(c.from, c.until) });
-  return `<div class="card ${gone ? "is-gone" : "is-claimed"}" data-item="${items}"><div class="big">Plek van ${esc(spotNr(c.spot))}</div>
+  return `<div class="card tap ${gone ? "is-gone" : "is-claimed"}" data-item="${items}" ${tapSpot(c.spot)}><div class="big">Plek van ${esc(spotNr(c.spot))}</div>
     <div class="when">${gone ? "Vervallen" : esc(range(c.from, c.until))}</div>${via}${labels}
     <div class="row">${gone ? "" : `${c.from <= n ? `<button class="btn ghost sm" data-action="unclaim" data-id="${c.id}" data-spot="${c.spot}">Ik ben weg</button>` : ""}<button class="btn ghost sm" data-action="claimedit" data-id="${c.id}" data-spot="${c.spot}">Aanpassen</button>${calBtn(calForClaim(c))}${waBtns(c.owner, msg("eigenaarStaat", { tijd: mRange(c.from, c.until) }))}`}${bezoek}</div></div>`;
 }
 const recText = (r) => `Elke ${DAYS.filter(([d]) => (r.days || []).includes(d)).map(([, l]) => l).join(" ")} · ${r.fromTime} tot ${r.untilTime}`;
 function mySpotHtml(wins, n) {
   const my = spotsOf(st.house);
-  if (!my.length) return `<div class="empty">Je hebt nog geen plek gekoppeld. <button class="btn sm ghost" data-action="goto" data-tab="instellingen">Plek koppelen</button></div>`;
+  if (!my.length) return `<div class="empty">Je hebt nog geen plek gekoppeld. <button class="btn sm" data-action="goto" data-tab="instellingen">Plek koppelen</button></div>`;
   const multi = my.length > 1, tag = (p) => (multi ? `<span class="pill neutral">${esc(mineLabel(p))}</span> ` : "");
   const once = wins.filter(w => w.house === st.house && w.src === "once" && w.end > n).sort((a, b) => a.start - b.start);
   const recs = st.recurring.filter(r => r.house === st.house);
   let html = `<div class="subhead">Vrijgegeven</div>`;
-  if (!once.length && !recs.length) html += `<div class="empty">Je plek is niet vrijgegeven. <button class="btn sm" data-action="releasesheet">Mijn plek vrijgeven</button></div>`;
-  html += once.map(w => `<div class="card is-free"><div class="big">${tag(w.spot)}${esc(range(w.start, w.end))}</div>${w.note ? `<div class="note">${esc(w.note)}</div>` : ""}
+  if (!once.length && !recs.length) html += `<div class="empty">Je plek is niet vrijgegeven.</div>`;
+  html += once.map(w => `<div class="card is-free tap" ${tapSpot(w.spot)}><div class="big">${tag(w.spot)}${esc(range(w.start, w.end))}</div>${w.note ? `<div class="note">${esc(w.note)}</div>` : ""}
     <div class="row"><button class="btn ghost sm" data-action="earlysheet" data-key="${w.key}">Aanpassen</button>${calBtn(calForRelease(w.spot, w.start, w.end))}</div></div>`).join("");
-  html += recs.map(r => `<div class="card is-free"><div class="big">${tag(r.spot)}${esc(recText(r))}</div>
+  html += recs.map(r => `<div class="card is-free tap" ${tapSpot(r.spot)}><div class="big">${tag(r.spot)}${esc(recText(r))}</div>
     <div class="row"><button class="btn ghost sm" data-action="recsheet" data-id="${r.id}">Aanpassen</button></div></div>`).join("");
+  // De knop staat er altijd, ook als je al iets hebt vrijgegeven.
+  html += `<button class="btn block" data-action="releasesheet">${clockIcon}Mijn plek vrijgeven</button>`;
   // Bezet door buren: lopende en komende claims, plus wat er de afgelopen dag is geannuleerd of eerder gestopt.
   const claims = liveClaims().filter(c => my.includes(c.spot) && c.house !== st.house && c.until > n).sort((a, b) => a.from - b.from);
   const log = (st.claimLog || []).filter(e => e.owner === st.house && e.house !== st.house && e.at > n - D);
-  const gone = log.filter(e => e.kind !== "change").map(e => ({ t: e.kind === "cancel" ? e.was[0] : e.at, html: `<div class="segrow is-gone" data-item="l-${e.id} c-${e.claim}"><i class="dot"></i><div><strong>Nr ${esc(e.house)} ${e.kind === "cancel" ? "heeft geannuleerd" : "is eerder weg"}${newPill(e.at)}</strong><span>${multi ? `${esc(mineLabel(e.spot))} · ` : ""}${e.kind === "cancel" ? `Was ${esc(range(e.was[0], e.was[1]))}` : `De claim liep tot ${esc(when(e.was[1]))}`}</span></div></div>` }));
+  const gone = log.filter(e => e.kind !== "change").map(e => ({ t: e.kind === "cancel" ? e.was[0] : e.at, html: `<div class="segrow is-gone tap" data-item="l-${e.id} c-${e.claim}" ${tapSpot(e.spot)}><i class="dot"></i><div><strong>Nr ${esc(e.house)} ${e.kind === "cancel" ? "heeft geannuleerd" : "is eerder weg"}${newPill(e.at)}</strong><span>${multi ? `${esc(mineLabel(e.spot))} · ` : ""}${e.kind === "cancel" ? `Was ${esc(range(e.was[0], e.was[1]))}` : `De claim liep tot ${esc(when(e.was[1]))}`}</span></div></div>` }));
   const seen = new Set();
   const rows = claims.map(c => {
     const ch = log.filter(e => e.kind === "change" && e.claim === c.id).sort((a, b) => b.at - a.at)[0];
     const first = !seen.has(c.house); seen.add(c.house);
     const nieuw = c.by && c.by !== st.house ? c.createdAt : 0;
-    return { t: c.from, html: `<div class="segrow" data-item="c-${c.id}"><i class="dot claimed"></i><div><strong>Nr ${esc(c.house)}${c.from <= n ? " · nu" : ""}${newPill(Math.max(nieuw || 0, ch ? ch.at : 0))}</strong><span>${multi ? `${esc(mineLabel(c.spot))} · ` : ""}${esc(range(c.from, c.until))}${ch ? ` · aangepast, was ${esc(range(ch.was[0], ch.was[1]))}` : ""}</span></div>${first ? claimerWa(c) : ""}</div>` };
+    return { t: c.from, html: `<div class="segrow tap" data-item="c-${c.id}" ${tapSpot(c.spot)}><i class="dot claimed"></i><div><strong>Nr ${esc(c.house)}${c.from <= n ? " · nu" : ""}${newPill(Math.max(nieuw || 0, ch ? ch.at : 0))}</strong><span>${multi ? `${esc(mineLabel(c.spot))} · ` : ""}${esc(range(c.from, c.until))}${ch ? ` · aangepast, was ${esc(range(ch.was[0], ch.was[1]))}` : ""}</span></div>${first ? claimerWa(c) : ""}</div>` };
   });
   html += `<div class="subhead">Bezet door buren</div>`;
   const all = [...rows, ...gone].sort((a, b) => a.t - b.t);
@@ -939,10 +943,12 @@ function renderActivity(wins) {
   const reqs = st.requests.filter(r => r.house === st.house && !r.offeredSpot && r.until > n).sort((a, b) => a.from - b.from);
   const claims = st.claims.filter(c => c.house === st.house && (c.until > c.from ? c.until > n : c.earlyReturn && c.earlyReturn > n - D))
     .sort((a, b) => (b.earlyReturn ? 1 : 0) - (a.earlyReturn ? 1 : 0) || a.from - b.from);
-  $("#actMine").innerHTML = !reqs.length && !claims.length
-    ? `<div class="empty">Je hebt nu geen verzoeken of claims. <button class="btn sm" data-action="requestsheet">Vraag om een plek</button></div>`
+  $("#actMine").innerHTML = (!reqs.length && !claims.length
+    ? `<div class="empty">Je hebt nu geen verzoeken of claims.</div>`
     : (reqs.length ? `<div class="subhead">Openstaand</div>${myRequestsHtml(reqs, wins)}` : "")
-      + (claims.length ? `<div class="subhead">Geregeld</div>${claims.map(c => myClaimCard(c, n)).join("")}` : "");
+      + (claims.length ? `<div class="subhead">Geregeld</div>${claims.map(c => myClaimCard(c, n)).join("")}` : ""))
+    // De knop staat er altijd, ook als je al een verzoek of claim hebt.
+    + `<button class="btn block" data-action="requestsheet">Vraag om een plek</button>`;
   $("#actSpotTitle").textContent = spotsOf(st.house).length > 1 ? "Jouw plekken" : "Jouw plek";
   $("#actSpot").innerHTML = mySpotHtml(wins, n);
   if (st.focus) focusItem(st.focus);
@@ -1204,6 +1210,8 @@ function renderPush() {
   const box = $("#pushBox"); if (!box || !st.member) return;
   if (box.contains(document.activeElement) && document.activeElement.matches("input")) return;
   const s = st.pushSupport, on = pushOnHere(), pr = pushPrefs();
+  // Zonder sleutel voor meldingen (nog niet aangezet) tonen we het blok helemaal niet.
+  const grp = $("#pushGroup"); if (grp) grp.hidden = s === "config" || s === undefined;
   const perm = typeof Notification !== "undefined" ? Notification.permission : "default";
   $("#valPush").textContent = s === "ok" ? (on ? "aan" : "uit") : "";
   let top = "";
@@ -2108,6 +2116,8 @@ function hideNotice(el) {
 }
 document.addEventListener("click", (e) => {
   const el = e.target.closest("[data-action]"); if (!el) return;
+  const inner = e.target.closest("a,button,input,select,textarea,label,summary");
+  if (inner && inner !== el && el.contains(inner)) return;
   const a = el.dataset.action, d = el.dataset;
   st.lastAction = a;
   if (el.tagName === "A") e.preventDefault();
@@ -2184,6 +2194,7 @@ document.addEventListener("click", (e) => {
 });
 document.addEventListener("keydown", (e) => {
   if (e.key === "Escape" && st.sheet) closeSheet();
+  if ((e.key === "Enter" || e.key === " ") && e.target.matches?.('[role="button"][data-action="spot"]')) { e.preventDefault(); spotSheet(e.target.dataset.spot); return; }
   if ((e.key === "Enter" || e.key === " ") && e.target.matches?.("g.spot")) { e.preventDefault(); e.target.dataset.action === "linktap" ? linkTap(e.target.dataset.spot) : spotSheet(e.target.dataset.spot); }
 });
 document.querySelectorAll("#tabs button").forEach(b => b.addEventListener("click", () => setTab(b.dataset.tab)));
