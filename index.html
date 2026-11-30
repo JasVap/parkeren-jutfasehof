@@ -210,6 +210,11 @@ details.sub > summary { cursor: pointer; font-weight: 600; font-size: 15px; }
 .card.seglist { display: grid; gap: 10px; }
 button.notice.linkrow { display: grid; gap: 2px; width: 100%; text-align: left; font: inherit; color: inherit; cursor: pointer; }
 .focused { box-shadow: 0 0 0 3px var(--sign); transition: box-shadow .6s; }
+/* Tikbaar: een kaart of regel die de planning van een plek opent. */
+.tap { cursor: pointer; -webkit-tap-highlight-color: transparent; }
+.tap:active { background: var(--surface-2); }
+.card.tap > .big::after, .optcard.tap .big::after, .segrow.tap > div > strong::after { content: " \203A"; color: var(--muted); font-weight: 400; }
+.lab.tap strong::after { content: ""; }
 .smallwa { display: flex; flex-wrap: wrap; gap: 6px; justify-content: flex-end; margin-left: auto; }
 .card .segrow + .segrow, .card .row + .segrow { margin-top: 2px; }
 .segrow { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; }
@@ -409,7 +414,7 @@ input[type="email"], input[type="password"] { background: var(--surface-2); bord
             <button class="btn" id="releaseBtn" data-action="releasesheet" hidden>Mijn plek vrijgeven</button>
             <button class="btn" id="requestBtn" data-action="requestsheet">Vraag om een plek</button>
           </div>
-          <div class="buurtA" id="buurtA" hidden></div>
+          <div class="buurtA tap" id="buurtA" hidden data-action="focus" data-item="buurt" role="button" tabindex="0"></div>
         </div>
         <div class="flat">
           <div class="panel">
@@ -439,7 +444,7 @@ input[type="email"], input[type="password"] { background: var(--surface-2); bord
         <h2 id="actSpotTitle">Jouw plek</h2>
         <div class="list" id="actSpot"></div>
       </div>
-      <div class="panel buurtB" id="buurtB"></div>
+      <div class="panel buurtB" id="buurtB" data-item="buurt"></div>
     </div>
   </section>
 
@@ -560,6 +565,6 @@ input[type="email"], input[type="password"] { background: var(--surface-2); bord
 <div class="toast" id="toast" hidden role="status"></div>
 
 <div id="updateBar" class="updatebar" hidden role="status"><span>Er is een nieuwe versie van de app.</span><button class="btn sm" data-action="reload">Vernieuwen</button></div>
-<script type="module" src="app.js?v=7.6.2"></script>
+<script type="module" src="app.js?v=7.7"></script>
 </body>
 </html>
