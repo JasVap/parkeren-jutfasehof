@@ -26,7 +26,7 @@ const HOUSES = ["15","17","19","21","23","25","27","32","34","36","38"];
 const SPOTS = ["P08","P09","P10","P11","P12","P13","P14","P15","P16","P17","P18","P19"];
 const DAYS = [[1,"ma"],[2,"di"],[3,"wo"],[4,"do"],[5,"vr"],[6,"za"],[0,"zo"]];
 const MIN = 60e3, H = 60 * MIN, D = 24 * H, Q = 15 * MIN;
-const APP_VERSION = "7.7";
+const APP_VERSION = "7.8";
 const KEEP_DAYS = 30; // oudere vrijgaven, claims en verzoeken worden opgeruimd
 
 const st = {
@@ -513,6 +513,361 @@ const calForClaim = (c) => ({ title: `Auto wegzetten van ${plekVan(c.spot)}`, st
 // Voor de eigenaar: de periode dat de plek vrijgegeven is.
 const calForRelease = (spot, a, b) => ({ title: "Parkeerplek vrijgegeven", start: a, end: b, desc: `${mineLabel(spot)} is vrijgegeven in ${APP}. Tot ${when(b)} kan een buur erop staan.`, alarmMin: 30, hint: "Zo zie je in je agenda wanneer je plek vrijgegeven is." });
 
+/* ---------- feestdagen ---------- */
+// Rond vaste momenten krijgt de app een feestelijk jasje: een andere kop, een begroeting, versiering op de kaart
+// en iets om op te tikken. Kort, nooit in de weg, en altijd uit te zetten (per buur en per moment door de beheerder).
+const FEEST = {
+  sint: { name: "Sinterklaas", head: "#b3261e", glow: "#f2c94c", title: "Pakjesavond!", text: "Komt er familie op bezoek? Vraag op tijd om een plek.", cta: "request" },
+  kerst: { name: "Kerst", head: "#1f5a3d", glow: "#ffd54f", title: "Fijne feestdagen, buren!", text: "Familie op bezoek? Kijk wie zijn plek vrijgeeft, of vraag erom.", cta: "request" },
+  nieuw: { name: "Oud en nieuw", head: "#14213d", glow: "#f2c94c", title: "Gelukkig nieuwjaar!", text: "In {jaar} deelden we samen {keer} keer een plek, goed voor {uren} uur. Dank je wel!" },
+  pasen: { name: "Pasen", head: "#4f8a43", glow: "#f8bbd0", title: "Vrolijk Pasen!", text: "Er zijn drie eitjes verstopt op de kaart. Vind jij ze allemaal?" },
+  koning: { name: "Koningsdag", head: "#d9480f", glow: "#ff9f50", title: "Fijne Koningsdag!", text: "Vrijmarkt of visite? Vraag om een plek. Ga je zelf op pad, geef je plek dan vrij.", cta: "request" },
+  pride: { name: "Pride", head: "#4a2a7a", glow: "#ff8c00", title: "Happy Pride!", text: "In ons hofje is iedereen welkom." },
+  zomer: { name: "Zomervakantie", head: "#1c7fa6", glow: "#ffd54f", title: "Op vakantie?", text: "Geef je plek vrij, dan kan een buur er staan. Fijne vakantie!", cta: "release" },
+  buren: { name: "Burendag", head: "#a64b22", glow: "#ff8a80", title: "Het is Burendag!", text: "Samen hebben we al {totaal} keer een plek gedeeld. Dank je wel, buren!" },
+  jarig: { name: "Verjaardag van de app", head: "#1d4f9e", glow: "#ffd54f", title: "Parkeren Jutfasehof is jarig!", text: "Al {totaal} keer een plek gedeeld. Dank je wel, buren!" },
+};
+const FEEST_ORDER = ["sint", "kerst", "nieuw", "pasen", "koning", "pride", "zomer", "buren", "jarig"];
+const EIGEN_KLEUREN = [["#1d4f9e", "Blauw"], ["#b3261e", "Rood"], ["#1f5a3d", "Groen"], ["#d9480f", "Oranje"], ["#4a2a7a", "Paars"], ["#a64b22", "Bruin"]];
+const RIJMPJES = [
+  "Sint zag vanaf het dak, met zijn staf in de hand,\nde buren die delen: het fijnste hofje van het land!",
+  "Komt oma op bezoek, met een taart en een strik?\nIn dit hofje regel je haar plek met één tik.",
+  "Mijn schimmel mocht staan op de plek van een buur.\nDat vond hij zo fijn: gratis, en zonder parkeeruur!",
+  "Wie zijn plek vrijgeeft voor een buur in de nood,\nkrijgt van de Sint een extra pepernoot.",
+  "Ik zag in mijn boek, bij het woord Jutfasehof:\nde buren zijn lief, en de app is ook tof!",
+  "Mijn paard is een schimmel, mijn mijter is rood,\nen plekken delen? Dat vind ik pas groot!",
+];
+const fcfg = () => (st.config && st.config.feest) || {};
+const dayMs = (y, m, d) => new Date(y, m - 1, d).getTime();
+const addD = (t, n) => { const d = new Date(t); d.setDate(d.getDate() + n); return d.getTime(); };
+const parseDay = (s) => { const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(s || ""); return m ? dayMs(+m[1], +m[2], +m[3]) : null; };
+const dayKey = (t) => { const d = new Date(t); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`; };
+function easter(y) {
+  const a = y % 19, b = Math.floor(y / 100), c = y % 100, d = Math.floor(b / 4), e = b % 4, f = Math.floor((b + 8) / 25), g = Math.floor((b - f + 1) / 3);
+  const h = (19 * a + b - d - g + 15) % 30, i = Math.floor(c / 4), k = c % 4, l = (32 + 2 * e + 2 * i - h - k) % 7, m = Math.floor((a + 11 * h + 22 * l) / 451);
+  return dayMs(y, Math.floor((h + l - 7 * m + 114) / 31), ((h + l - 7 * m + 114) % 31) + 1);
+}
+// De n-de zaterdag van een maand.
+function nthSat(y, m, n) { const first = 1 + ((6 - new Date(y, m - 1, 1).getDay() + 7) % 7); return dayMs(y, m, first + 7 * (n - 1)); }
+// Wanneer is elk moment in jaar y? [id, van, tot (niet meer)].
+function feestRanges(y) {
+  const c = fcfg().data || {}, out = [];
+  out.push(["sint", dayMs(y, 12, 1), dayMs(y, 12, 6)]);
+  out.push(["kerst", dayMs(y, 12, 18), dayMs(y, 12, 27)]);
+  out.push(["nieuw", dayMs(y - 1, 12, 31), dayMs(y, 1, 3)], ["nieuw", dayMs(y, 12, 31), dayMs(y + 1, 1, 3)]);
+  const e = easter(y); out.push(["pasen", addD(e, -2), addD(e, 2)]);
+  let kd = dayMs(y, 4, 27); if (new Date(kd).getDay() === 0) kd = dayMs(y, 4, 26); out.push(["koning", addD(kd, -1), addD(kd, 1)]);
+  const pr = parseDay(c.pride), ps = pr && new Date(pr).getFullYear() === y ? pr : nthSat(y, 6, 1); out.push(["pride", addD(ps, -5), addD(ps, 2)]);
+  const zo = parseDay(c.zomer), zs = zo && new Date(zo).getFullYear() === y ? zo : nthSat(y, 7, 3); out.push(["zomer", zs, addD(zs, 7)]);
+  const bd = nthSat(y, 9, 4); out.push(["buren", addD(bd, -1), addD(bd, 1)]);
+  const jr = parseDay(c.jarig); if (jr) { const d = new Date(jr), j = dayMs(y, d.getMonth() + 1, d.getDate()); if (j > jr) out.push(["jarig", j, addD(j, 1)]); }
+  // Een eigen moment van de beheerder gaat voor.
+  for (const x of c.eigen || []) { const a = parseDay(x.from), b = parseDay(x.until); if (a && b) out.unshift([`eigen:${x.id}`, a, addD(b, 1)]); }
+  return out;
+}
+function feestDef(id, preview) {
+  const t = (fcfg().teksten || {})[id] || {};
+  if (id.startsWith("eigen:")) {
+    const x = (fcfg().eigen || []).find(e => `eigen:${e.id}` === id); if (!x) return null;
+    return { id, key: "eigen", name: x.name || "Eigen moment", head: x.color || "#1d4f9e", glow: "#ffd54f", title: t.title || x.title || x.name || "Feest!", text: t.text ?? x.text ?? "", cta: "", preview };
+  }
+  const d = FEEST[id]; if (!d) return null;
+  return { id, key: id, ...d, title: t.title || d.title, text: t.text ?? d.text, preview };
+}
+const feestPreview = { get() { try { return sessionStorage.getItem("pz_feest_preview") || ""; } catch { return st.feestPrev || ""; } }, set(v) { st.feestPrev = v; try { v ? sessionStorage.setItem("pz_feest_preview", v) : sessionStorage.removeItem("pz_feest_preview"); } catch {} } };
+const once = { get(k) { try { return localStorage.getItem(k); } catch { return (st.onceMem || {})[k]; } }, set(k, v) { st.onceMem = { ...(st.onceMem || {}), [k]: v }; try { localStorage.setItem(k, v); } catch {} } };
+function activeFeest() {
+  const pv = feestPreview.get(); if (pv) return feestDef(pv, true);
+  if (!st.member || st.member.feestUit) return null;
+  const t = now(), uit = fcfg().uit || {};
+  for (const [id, a, b] of feestRanges(new Date(t).getFullYear())) if (t >= a && t < b && !uit[id]) { const f = feestDef(id); if (f) return f; }
+  return null;
+}
+// Woorden tussen {} in begroetingen: cijfers uit de buurtteller.
+function feestFill(text) {
+  const t = now(), d = new Date(t), jaar = d.getMonth() === 0 ? d.getFullYear() - 1 : d.getFullYear();
+  let keer = 0, min = 0;
+  for (const [k, v] of Object.entries(st.stats || {})) if (k.startsWith(`${jaar}-`)) { keer += v.claims || 0; min += v.minutes || 0; }
+  const tot = (st.stats && st.stats.total) || {};
+  return String(text || "").replace(/\{jaar\}/g, jaar).replace(/\{keer\}/g, keer).replace(/\{uren\}/g, Math.round(min / 60)).replace(/\{totaal\}/g, tot.claims || keer);
+}
+const reduceMotion = () => { try { return matchMedia("(prefers-reduced-motion: reduce)").matches; } catch { return false; } };
+
+/* -- tekeningen -- */
+const HATS = {
+  sint: `<svg viewBox="0 0 24 26" width="26" height="28" style="left:3px;top:-22px"><path d="M4 24 L4 12 Q12 -2 20 12 L20 24 Z" fill="#fff" stroke="#f2c94c" stroke-width="1.6"/><path d="M12 8 V20 M8 13.5 H16" stroke="#e0a800" stroke-width="2.2"/></svg>`,
+  kerst: `<svg viewBox="0 0 34 26" width="38" height="29" style="left:-3px;top:-17px"><path d="M3 21 L14 3 Q24 2 29 14 Z" fill="#d32f2f"/><rect x="1" y="19" width="26" height="6" rx="3" fill="#fff"/><circle cx="30" cy="15" r="3.6" fill="#fff"/></svg>`,
+  nieuw: `<svg viewBox="0 0 20 22" width="22" height="24" style="left:6px;top:-19px"><path d="M2 21 L10 1 L18 21 Z" fill="#f2c94c"/><path d="M5 14 L15 14 M4 18 L16 18" stroke="#14213d" stroke-width="1.6"/><circle cx="10" cy="2" r="2.4" fill="#ff6b9d"/></svg>`,
+  pasen: `<svg viewBox="0 0 44 40" width="30" height="27" style="left:2px;top:-21px"><ellipse cx="13" cy="20" rx="7" ry="18" fill="#fff" stroke="#4f8a43" stroke-width="2"/><ellipse cx="13" cy="21" rx="3" ry="12" fill="#f8bbd0"/><ellipse cx="31" cy="20" rx="7" ry="18" fill="#fff" stroke="#4f8a43" stroke-width="2"/><ellipse cx="31" cy="21" rx="3" ry="12" fill="#f8bbd0"/></svg>`,
+  koning: `<svg viewBox="0 0 30 20" width="32" height="22" style="left:1px;top:-17px"><path d="M2 18 L4 4 L10 11 L15 2 L20 11 L26 4 L28 18 Z" fill="#ffd54f" stroke="#fff" stroke-width="1.6" stroke-linejoin="round"/><circle cx="15" cy="13" r="2" fill="#c62828"/></svg>`,
+  pride: "",
+  zomer: `<svg viewBox="0 0 28 28" width="24" height="24" style="left:18px;top:-14px"><circle cx="14" cy="14" r="6" fill="#ffd54f"/><g stroke="#ffd54f" stroke-width="2.4" stroke-linecap="round"><path d="M14 2V5M14 23V26M2 14H5M23 14H26M5.5 5.5L7.6 7.6M20.4 20.4L22.5 22.5M22.5 5.5L20.4 7.6M7.6 20.4L5.5 22.5"/></g></svg>`,
+  buren: `<svg viewBox="0 0 20 18" width="20" height="18" style="left:22px;top:-9px"><path d="M10 17 S1 11.5 1 6 A4.5 4.5 0 0 1 10 4.2 A4.5 4.5 0 0 1 19 6 C19 11.5 10 17 10 17 Z" fill="#ff6f6f" stroke="#fff" stroke-width="1.6"/></svg>`,
+  jarig: `<svg viewBox="0 0 20 22" width="22" height="24" style="left:6px;top:-19px"><path d="M2 21 L10 1 L18 21 Z" fill="#ff6b9d"/><circle cx="7" cy="14" r="1.6" fill="#fff"/><circle cx="12" cy="9" r="1.6" fill="#fff"/><circle cx="12" cy="17" r="1.6" fill="#fff"/><circle cx="10" cy="2" r="2.4" fill="#ffd54f"/></svg>`,
+  eigen: `<svg viewBox="0 0 20 18" width="20" height="18" style="left:22px;top:-9px"><path d="M10 1 L12.6 6.6 L18.6 7.2 L14 11.2 L15.4 17 L10 14 L4.6 17 L6 11.2 L1.4 7.2 L7.4 6.6 Z" fill="#ffd54f" stroke="#fff" stroke-width="1.2"/></svg>`,
+};
+const ICONS = {
+  sint: `<svg viewBox="0 0 40 40" width="40" height="40"><rect x="6" y="16" width="28" height="20" rx="3" fill="#f2c94c"/><rect x="4" y="11" width="32" height="7" rx="2" fill="#ffe082"/><path d="M20 11 V36" stroke="#b3261e" stroke-width="4"/><path d="M20 11 C14 2 8 8 20 11 C32 8 26 2 20 11" stroke="#fff" stroke-width="2.4" fill="none"/></svg>`,
+  kerst: `<svg viewBox="0 0 40 44" width="38" height="42"><path d="M20 3 L33 20 H26 L36 33 H4 L14 20 H7 Z" fill="#81c784"/><rect x="17" y="33" width="6" height="8" fill="#8d6e63"/><circle cx="16" cy="22" r="2" fill="#ff5252"/><circle cx="25" cy="28" r="2" fill="#ffd54f"/><circle cx="20" cy="14" r="2" fill="#64b5f6"/></svg>`,
+  nieuw: `<svg viewBox="0 0 40 40" width="40" height="40"><g stroke="#f2c94c" stroke-width="2.4" stroke-linecap="round"><path d="M20 20 L20 4M20 20 L34 12M20 20 L36 26M20 20 L26 36M20 20 L10 34M20 20 L4 24M20 20 L8 8"/></g></svg>`,
+  pasen: `<svg viewBox="0 0 40 40" width="40" height="40"><ellipse cx="14" cy="23" rx="9" ry="12" fill="#f8bbd0"/><ellipse cx="27" cy="21" rx="9" ry="12" fill="#ffe082"/><path d="M19 20 Q23 16 27 20 T35 20" stroke="#7fb77e" stroke-width="2" fill="none"/></svg>`,
+  koning: `<svg viewBox="0 0 30 20" width="40" height="27"><path d="M2 18 L4 4 L10 11 L15 2 L20 11 L26 4 L28 18 Z" fill="#ffd54f" stroke="#fff" stroke-width="1.4" stroke-linejoin="round"/></svg>`,
+  pride: `<svg viewBox="0 0 44 28" width="42" height="27"><path d="M4 26 A18 18 0 0 1 40 26" stroke="#e40303" stroke-width="3.4" fill="none"/><path d="M7.5 26 A14.5 14.5 0 0 1 36.5 26" stroke="#ff8c00" stroke-width="3.4" fill="none"/><path d="M11 26 A11 11 0 0 1 33 26" stroke="#ffed00" stroke-width="3.4" fill="none"/><path d="M14.5 26 A7.5 7.5 0 0 1 29.5 26" stroke="#00a83a" stroke-width="3.4" fill="none"/><path d="M18 26 A4 4 0 0 1 26 26" stroke="#5b8bff" stroke-width="3.4" fill="none"/></svg>`,
+  zomer: `<svg viewBox="0 0 40 40" width="38" height="38"><rect x="7" y="13" width="26" height="22" rx="4" fill="#ffb74d"/><path d="M15 13 V8 H25 V13" stroke="#fff" stroke-width="3" fill="none"/><path d="M7 21 H33" stroke="#e65100" stroke-width="2"/></svg>`,
+  buren: `<svg viewBox="0 0 20 18" width="36" height="32"><path d="M10 17 S1 11.5 1 6 A4.5 4.5 0 0 1 10 4.2 A4.5 4.5 0 0 1 19 6 C19 11.5 10 17 10 17 Z" fill="#ff8a80"/></svg>`,
+  jarig: `<svg viewBox="0 0 40 40" width="38" height="38"><rect x="8" y="20" width="24" height="14" rx="3" fill="#ffe082"/><rect x="8" y="20" width="24" height="5" fill="#ff8a80"/><path d="M14 20V13M20 20V12M26 20V13" stroke="#fff" stroke-width="2.4"/><circle cx="14" cy="11" r="2" fill="#ffd54f"/><circle cx="20" cy="10" r="2" fill="#ffd54f"/><circle cx="26" cy="11" r="2" fill="#ffd54f"/></svg>`,
+  eigen: `<svg viewBox="0 0 20 18" width="34" height="31"><path d="M10 1 L12.6 6.6 L18.6 7.2 L14 11.2 L15.4 17 L10 14 L4.6 17 L6 11.2 L1.4 7.2 L7.4 6.6 Z" fill="#ffd54f"/></svg>`,
+};
+// Sint op zijn schimmel, de arrenslee, de sneeuwpop: getekend in de stijl van de app.
+const CHAR_SINT = `<path d="M24 62 Q22 44 44 44 L78 44 Q92 44 92 58 Q92 70 80 70 L36 70 Q24 70 24 62 Z" fill="#fafafa" stroke="#9aa3b0" stroke-width="2"/><path d="M84 50 L98 30 Q104 26 106 34 L100 46 Q96 52 90 54 Z" fill="#fafafa" stroke="#9aa3b0" stroke-width="2"/><path d="M98 30 L95 22 L101 27" fill="#fafafa" stroke="#9aa3b0" stroke-width="2"/><circle cx="101" cy="34" r="1.6" fill="#16202e"/><path d="M30 68 L28 92 M42 70 L44 92 M74 70 L72 92 M84 66 L88 92" stroke="#9aa3b0" stroke-width="5" stroke-linecap="round"/><path d="M24 58 Q12 60 10 76" stroke="#9aa3b0" stroke-width="4" fill="none" stroke-linecap="round"/><path d="M44 46 L40 22 Q52 12 64 22 L62 46 Z" fill="#c62828"/><circle cx="52" cy="20" r="7" fill="#f6d1b5"/><path d="M45 21 Q52 38 59 21 Z" fill="#fff"/><path d="M45 14 L45 4 Q52 -6 59 4 L59 14 Z" fill="#c62828" stroke="#f2c94c" stroke-width="1.4"/><path d="M52 3 V12 M49 7.5 H55" stroke="#f2c94c" stroke-width="1.6"/><path d="M68 8 L66 50" stroke="#e0a800" stroke-width="3" stroke-linecap="round"/><path d="M68 8 Q76 4 74 12 Q72 16 68 13" stroke="#e0a800" stroke-width="3" fill="none"/>`;
+const CHAR_SLEE = `<path d="M6 38 Q14 30 26 34 L40 34 Q48 30 54 36 L50 46 L14 46 Z" fill="#8d6e63"/><path d="M44 34 L52 20 M50 26 L58 22 M48 30 L40 22" stroke="#6d4c41" stroke-width="2.4" stroke-linecap="round"/><path d="M14 46 L12 58 M22 46 L24 58 M38 46 L36 58 M46 46 L48 58" stroke="#6d4c41" stroke-width="3" stroke-linecap="round"/><path d="M58 36 Q66 28 78 32 L92 32 Q100 28 106 34 L102 44 L66 44 Z" fill="#a1887f"/><path d="M96 32 L104 18 M102 24 L110 20 M100 28 L92 20" stroke="#6d4c41" stroke-width="2.4" stroke-linecap="round"/><path d="M66 44 L64 56 M74 44 L76 56 M90 44 L88 56 M98 44 L100 56" stroke="#6d4c41" stroke-width="3" stroke-linecap="round"/><path d="M50 40 L120 46 M100 40 L120 46" stroke="#f2c94c" stroke-width="1.6"/><path d="M118 40 L176 40 Q186 40 184 52 Q180 62 168 62 L126 62 Q116 62 118 52 Z" fill="#c62828"/><path d="M114 68 L186 68 Q190 68 188 64" stroke="#f2c94c" stroke-width="3" fill="none" stroke-linecap="round"/><path d="M128 62 L126 68 M174 62 L176 68" stroke="#f2c94c" stroke-width="3"/><circle cx="152" cy="26" r="9" fill="#f6d1b5"/><path d="M143 28 Q152 46 161 28 Z" fill="#fff"/><path d="M142 22 L150 6 L162 18 Z" fill="#d32f2f"/><circle cx="150" cy="6" r="3.4" fill="#fff"/><rect x="141" y="19" width="22" height="5" rx="2.5" fill="#fff"/><path d="M140 40 Q140 32 152 32 Q164 32 164 40 Z" fill="#d32f2f"/><rect x="168" y="30" width="12" height="11" rx="2" fill="#81c784"/><rect x="172" y="24" width="10" height="9" rx="2" fill="#64b5f6"/>`;
+const CHAR_POP = `<ellipse cx="35" cy="92" rx="26" ry="4" fill="#0001"/><circle cx="35" cy="70" r="22" fill="#fff" stroke="#9aa3b0" stroke-width="2"/><circle cx="35" cy="34" r="15" fill="#fff" stroke="#9aa3b0" stroke-width="2"/><rect x="22" y="14" width="26" height="6" rx="2" fill="#263238"/><rect x="26" y="0" width="18" height="16" rx="2" fill="#263238"/><circle cx="30" cy="31" r="1.8" fill="#263238"/><circle cx="40" cy="31" r="1.8" fill="#263238"/><path d="M35 35 L44 38 L35 38 Z" fill="#ff8f00"/><path d="M22 46 Q35 52 48 46" stroke="#d32f2f" stroke-width="5" fill="none" stroke-linecap="round"/><circle cx="35" cy="62" r="2" fill="#263238"/><circle cx="35" cy="72" r="2" fill="#263238"/><g class="fx-arm"><path d="M54 58 L68 44 M64 48 L68 40 M64 48 L70 48" stroke="#6d4c41" stroke-width="2.4" stroke-linecap="round"/></g><path d="M16 58 L4 48" stroke="#6d4c41" stroke-width="2.4" stroke-linecap="round"/>`;
+const CHAR_HAAS = `<ellipse cx="30" cy="44" rx="16" ry="12" fill="#d7ccc8"/><circle cx="46" cy="34" r="9" fill="#d7ccc8"/><ellipse cx="44" cy="16" rx="3.5" ry="11" fill="#d7ccc8"/><ellipse cx="51" cy="17" rx="3.5" ry="11" fill="#d7ccc8"/><circle cx="49" cy="33" r="1.4" fill="#263238"/><circle cx="14" cy="42" r="5" fill="#fff"/>`;
+const EGG = (c) => `<ellipse cx="0" cy="0" rx="9" ry="12" fill="${c}" stroke="#fff" stroke-width="2"/><path d="M-8 1 Q-4 -3 0 1 T8 1" stroke="#fff" stroke-width="2" fill="none"/>`;
+
+/* -- versiering in de kop -- */
+let fseed = 3;
+const frnd = () => { fseed = (fseed * 9301 + 49297) % 233280; return fseed / 233280; };
+function headPieces(key) {
+  fseed = 3;
+  const P = (n, colors, shape) => Array.from({ length: n }, (_, i) => {
+    // Vooral rechts van de titel, zodat de tekst leesbaar blijft.
+    const x = (52 + frnd() * 38).toFixed(1), y = Math.round(frnd() * 50), s = Math.round(4 + frnd() * 5), c = colors[i % colors.length];
+    const form = shape === "dot" ? "border-radius:50%" : shape === "star" ? "clip-path:polygon(50% 0,61% 35%,98% 35%,68% 57%,79% 91%,50% 70%,21% 91%,32% 57%,2% 35%,39% 35%)" : shape === "egg" ? "border-radius:50% 50% 50% 50% / 60% 60% 40% 40%" : "border-radius:1px";
+    return `<i style="left:${x}%;top:${y}px;width:${shape === "conf" ? Math.round(s / 2) : s + (shape === "star" ? 4 : 0)}px;height:${s + (shape === "star" ? 4 : shape === "egg" ? 4 : 0)}px;background:${c};${form};transform:rotate(${Math.round(frnd() * 180)}deg)"></i>`;
+  }).join("");
+  return ({
+    sint: P(14, ["#f2c94c", "#ffe7a3"], "dot"),
+    kerst: P(26, ["#ffffff"], "dot"),
+    nieuw: P(20, ["#f2c94c", "#ff6b9d", "#7fd4ff"], "star"),
+    pasen: P(10, ["#f8bbd0", "#ffe082", "#b3e5fc"], "egg"),
+    koning: P(22, ["#ffffff", "#ffd54f", "#1d4f9e"], "conf"),
+    pride: P(18, ["#e40303", "#ff8c00", "#ffed00", "#00a83a", "#5b8bff", "#b45ad6"], "dot"),
+    zomer: P(8, ["#ffe082"], "dot"),
+    buren: P(14, ["#ffab91", "#ffe082", "#ffffff"], "dot"),
+    jarig: P(22, ["#ffd54f", "#ff6b9d", "#7fd4ff", "#ffffff"], "conf"),
+    eigen: P(18, ["#ffd54f", "#ffffff"], "conf"),
+  })[key] || "";
+}
+
+/* -- versiering op de kaart: een laag over de plattegrond, zelfde maten -- */
+function feestMapSvg(f) {
+  if (!f) return "";
+  fseed = 11;
+  const k = f.key, rot = [], top = [];
+  const tap = (char, label, inner, tr, cls = "", data = "") => `<g class="fxtap ${cls}" data-action="feestchar" data-char="${char}"${data} role="button" tabindex="0" aria-label="${label}" transform="${tr}"><g class="fxin"><g class="fxbob">${inner}</g></g></g>`;
+  if (k === "kerst") for (const p of SPOTS) { const g = GEO[p]; rot.push(`<rect x="${g.x + 1}" y="${g.y + 1}" width="98" height="13" rx="6" fill="#fff" stroke="#d6dce5"/>`); }
+  if (k === "sint") for (let i = 0; i < 12; i++) rot.push(`<circle cx="${Math.round(138 + frnd() * 104)}" cy="${Math.round(frnd() * 580)}" r="${(5 + frnd() * 3).toFixed(1)}" fill="${i % 2 ? "#8a4f20" : "#a0612b"}"/>`);
+  if (k === "pride") ["#e40303", "#ff8c00", "#ffed00", "#008026", "#24408e", "#732982"].forEach((c, i) => rot.push(`<rect x="${125 + i * 21.7}" y="-20" width="21.7" height="640" fill="${c}" opacity=".8"/>`));
+  if (k === "sint") top.push(tap("sint", "Tik op Sinterklaas", `<svg width="150" height="147" viewBox="0 -8 110 108">${CHAR_SINT}</svg>`, "translate(-95 -44)", "fx-ride"));
+  if (k === "kerst") {
+    for (let i = 0; i < 34; i++) top.push(`<circle class="fx-snow" cx="${Math.round(-90 + frnd() * 560)}" cy="-10" r="${(2 + frnd() * 3).toFixed(1)}" fill="#fff" stroke="#a9bccf" stroke-width="1" style="animation-duration:${(5 + frnd() * 6).toFixed(1)}s;animation-delay:-${(frnd() * 10).toFixed(1)}s"/>`);
+    top.push(tap("slee", "Tik op de arrenslee", `<svg width="190" height="78" viewBox="0 0 190 78">${CHAR_SLEE}</svg>`, "translate(-90 -42)", "fx-fly"));
+    top.push(tap("pop", "Tik op de sneeuwpop", `<svg width="76" height="104" viewBox="0 0 70 96">${CHAR_POP}</svg>`, "translate(-80 535)"));
+  }
+  if (k === "nieuw") {
+    for (let i = 0; i < 14; i++) top.push(`<path d="M0 -6 V6 M-6 0 H6" stroke="${["#f2c94c", "#ff6b9d", "#7fd4ff"][i % 3]}" stroke-width="2" stroke-linecap="round" transform="translate(${Math.round(-40 + frnd() * 130)} ${Math.round(-38 + frnd() * 90)})"/>`);
+    top.push(tap("pijl", "Tik op de vuurpijl", `<svg width="40" height="90" viewBox="0 0 40 90"><path d="M20 4 L30 22 L30 60 L10 60 L10 22 Z" fill="#c62828"/><path d="M10 60 L4 72 L10 70 Z M30 60 L36 72 L30 70 Z" fill="#f2c94c"/><path d="M20 60 V88" stroke="#8d6e63" stroke-width="3"/><path d="M14 30 H26" stroke="#fff" stroke-width="2"/></svg>`, "translate(-78 -30)", "fx-pijl"));
+  }
+  if (k === "pasen") {
+    const found = (once.get(`pz_eitjes_${dayKey(now())}`) || "").split(",");
+    [[-60, 40, "#f48fb1"], [430, 30, "#81d4fa"], [-55, 610, "#ffd54f"]].forEach(([x, y, c], i) => { if (!found.includes(String(i))) top.push(tap("ei", "Tik op het paasei", `<svg x="-14" y="-16" width="28" height="32" viewBox="-12 -14 24 28">${EGG(c)}</svg>`, `translate(${x} ${y})`, "fx-ei", ` data-i="${i}"`)); });
+    top.push(`<g transform="translate(250 590)"><g class="fx-hop"><svg width="62" height="56" viewBox="0 0 62 56">${CHAR_HAAS}</svg></g></g>`);
+  }
+  if (k === "koning") {
+    top.push(`<path d="M-95 -38 Q190 6 475 -38" stroke="#5b6778" stroke-width="2" fill="none"/>`);
+    for (let i = 0; i < 18; i++) { const x = -88 + i * 32, y = -38 + Math.round(Math.sin((i / 17) * Math.PI) * 22); top.push(`<path d="M${x} ${y} L${x + 22} ${y + 1} L${x + 11} ${y + 22} Z" fill="${["#c62828", "#ffffff", "#1d4f9e", "#ff7a00"][i % 4]}" stroke="#0002"/>`); }
+  }
+  if (k === "zomer") {
+    top.push(`<path d="M-95 618 Q-60 600 -25 618 T45 618 T115 618 T185 618 T255 618 T325 618 T395 618 T465 618 V645 H-95 Z" fill="#4fb3d9" opacity=".85"/>`);
+    top.push(tap("bal", "Tik op de strandbal", `<g><circle r="20" fill="#fff" stroke="#9aa3b0"/><path d="M0 -20 A20 20 0 0 1 20 0 L0 0 Z" fill="#ff5252"/><path d="M0 20 A20 20 0 0 1 -20 0 L0 0 Z" fill="#42a5f5"/><path d="M20 0 A20 20 0 0 1 0 20 L0 0 Z" fill="#ffd54f"/></g>`, "translate(430 20)", "fx-bal"));
+  }
+  if (k === "buren" || k === "jarig" || k === "eigen") {
+    top.push(`<path d="M-95 -30 Q60 10 190 -20 T475 -30" stroke="${k === "buren" ? "#a64b22" : "#5b6778"}" stroke-width="2" fill="none"/>`);
+    for (let i = 0; i < 14; i++) top.push(`<circle cx="${-80 + i * 40}" cy="${-22 + Math.round(Math.sin(i) * 8)}" r="6" fill="${["#ff8a80", "#ffd54f", "#81d4fa", "#a5d6a7"][i % 4]}"/>`);
+  }
+  return `<svg class="feestlayer" viewBox="-95 -45 570 690" role="group" aria-label="Feestelijke versiering">
+    <g transform="rotate(22 190 300)" style="pointer-events:none">${rot.join("")}</g>${top.join("")}</svg>`;
+}
+
+/* -- effecten over het hele scherm -- */
+function fxLayer() { let l = $("#fx"); if (!l) { l = document.createElement("div"); l.id = "fx"; l.setAttribute("aria-hidden", "true"); document.body.appendChild(l); } return l; }
+function fxRain(kind, n = 34) {
+  if (reduceMotion()) return;
+  const box = document.createElement("div"); box.className = "fxrain";
+  const sets = {
+    noot: [["#a0612b", "#8a4f20", "#c47c3a"], "dot"], snow: [["#ffffff"], "dot"], cadeau: [["#d32f2f", "#1f5a3d", "#1d4f9e", "#f2c94c"], "gift"],
+    oranje: [["#ff7a00", "#ffffff", "#c62828", "#1d4f9e", "#ffd54f"], "conf"], regenboog: [["#e40303", "#ff8c00", "#ffed00", "#00a83a", "#5b8bff", "#b45ad6"], "heart"],
+    hart: [["#ff8a80", "#ff5252", "#ffd54f"], "heart"], confetti: [["#f2c94c", "#ff6b9d", "#7fd4ff", "#9cff8f", "#ffffff"], "conf"], pastel: [["#f8bbd0", "#ffe082", "#b3e5fc", "#c5e1a5"], "egg"], zon: [["#ffd54f", "#ffb74d", "#4fb3d9"], "dot"],
+  };
+  const [cols, shape] = sets[kind] || sets.confetti;
+  box.innerHTML = Array.from({ length: n }, (_, i) => {
+    const s = Math.round(8 + Math.random() * 8), c = cols[i % cols.length], dur = (1.6 + Math.random() * 1.4).toFixed(2), dl = (Math.random() * 0.6).toFixed(2);
+    const look = shape === "heart" ? `color:${c};font-size:${s + 8}px;line-height:1` : shape === "gift" ? `width:${s + 4}px;height:${s + 4}px;background:${c};border-radius:2px;background-image:linear-gradient(90deg,transparent 42%,#ffd54f 42% 58%,transparent 58%),linear-gradient(transparent 42%,#ffd54f 42% 58%,transparent 58%)` : shape === "egg" ? `width:${s}px;height:${s + 4}px;background:${c};border-radius:50% 50% 50% 50% / 60% 60% 40% 40%` : shape === "dot" ? `width:${s}px;height:${s}px;background:${c};border-radius:50%;box-shadow:0 0 1px #0004` : `width:${Math.round(s / 2)}px;height:${s}px;background:${c};border-radius:1px`;
+    return `<i style="left:${(Math.random() * 100).toFixed(1)}%;animation-duration:${dur}s;animation-delay:${dl}s;${look}">${shape === "heart" ? "♥" : ""}</i>`;
+  }).join("");
+  fxLayer().appendChild(box);
+  setTimeout(() => box.remove(), 4000);
+}
+function fxBurst(x, y, color) {
+  if (reduceMotion()) return;
+  const c = color || ["#f2c94c", "#ff6b9d", "#7fd4ff", "#9cff8f"][Math.floor(Math.random() * 4)];
+  const el = document.createElement("div"); el.className = "fxburst"; el.style.left = `${x - 60}px`; el.style.top = `${y - 60}px`;
+  el.innerHTML = `<svg width="120" height="120" viewBox="0 0 120 120"><g stroke="${c}" stroke-width="3" stroke-linecap="round"><path d="M60 60L60 10M60 60L60 110M60 60L10 60M60 60L110 60M60 60L25 25M60 60L95 95M60 60L95 25M60 60L25 95"/></g><g fill="#fff"><circle cx="60" cy="6" r="4"/><circle cx="114" cy="60" r="4"/><circle cx="60" cy="114" r="4"/><circle cx="6" cy="60" r="4"/></g></svg>`;
+  fxLayer().appendChild(el); setTimeout(() => el.remove(), 1400);
+}
+function fxFireworks(n = 5) { for (let i = 0; i < n; i++) setTimeout(() => fxBurst(40 + Math.random() * (innerWidth - 80), 80 + Math.random() * innerHeight * 0.45), i * 280); }
+// Feest bij een claim, of als je op het P-logo tikt.
+function fxCelebrate() {
+  const f = st.feest; if (!f) return;
+  ({ sint: () => fxRain("noot"), kerst: () => { fxRain("cadeau", 20); fxRain("snow", 30); }, nieuw: () => fxFireworks(6), pasen: () => fxRain("pastel"), koning: () => fxRain("oranje", 50),
+     pride: () => fxRain("regenboog", 40), zomer: () => fxRain("zon"), buren: () => fxRain("hart", 36), jarig: () => fxRain("confetti", 50), eigen: () => fxRain("confetti", 40) }[f.key] || (() => {}))();
+}
+function restart(el, cls) { el.classList.remove(cls); void el.getBoundingClientRect(); el.classList.add(cls); }
+function sintRijm(next) {
+  st.rijm = next ? (st.rijm ?? -1) + 1 : Math.floor(Math.random() * RIJMPJES.length);
+  return `<p style="margin:0;white-space:pre-line;font-size:18px;line-height:1.5;font-style:italic">${esc(RIJMPJES[st.rijm % RIJMPJES.length])}</p>
+    <div class="row"><button class="btn" data-action="feestrijm">Nog een rijmpje</button><button class="btn ghost" data-action="closesheet">Leuk!</button></div>`;
+}
+function feestChar(el, d) {
+  const c = d.char;
+  if (c === "sint") { fxRain("noot", 40); openSheet("Sinterklaas zegt", sintRijm(false)); }
+  else if (c === "slee") { fxRain("cadeau", 22); fxRain("snow", 30); toast("Ho ho ho! Fijne feestdagen, buren!"); }
+  else if (c === "pop") { restart(el, "waving"); fxRain("snow", 60); toast("Hoi buur! Nog meer sneeuw!"); }
+  else if (c === "pijl") { const r = el.getBoundingClientRect(); fxBurst(r.left + r.width / 2, Math.max(70, r.top - 120)); fxBurst(r.left + r.width / 2 + 60, Math.max(90, r.top - 190), "#ff6b9d"); }
+  else if (c === "bal") restart(el, "bouncing");
+  else if (c === "ei") {
+    const k = `pz_eitjes_${dayKey(now())}`, found = (once.get(k) || "").split(",").filter(Boolean);
+    if (!found.includes(d.i)) found.push(d.i);
+    once.set(k, found.join(",")); el.remove();
+    if (found.length >= 3) { fxRain("pastel", 50); toast("Alle eitjes gevonden! Vrolijk Pasen!"); } else toast(`Gevonden! Nog ${3 - found.length}.`);
+  }
+}
+
+/* -- toepassen -- */
+function feestApply(f) {
+  const body = document.body;
+  [...body.classList].filter(c => c.startsWith("feest-")).forEach(c => body.classList.remove(c));
+  const head = $("header.top"), sign = head && head.querySelector(".psign");
+  let hp = $("#feestHead"); if (!hp && head) { hp = document.createElement("div"); hp.id = "feestHead"; hp.setAttribute("aria-hidden", "true"); head.prepend(hp); }
+  if (sign) { sign.querySelector(".feesthat")?.remove(); sign.removeAttribute("data-action"); sign.removeAttribute("role"); sign.removeAttribute("tabindex"); sign.setAttribute("aria-hidden", "true"); }
+  if (!f) { if (hp) hp.innerHTML = ""; const fx = $("#mapFx"); if (fx) fx.innerHTML = ""; return; }
+  body.classList.add("feest-on", `feest-${f.key}`);
+  body.style.setProperty("--feest-head", f.head); body.style.setProperty("--feest-glow", f.glow);
+  if (hp) hp.innerHTML = headPieces(f.key);
+  if (sign) {
+    if (HATS[f.key]) sign.insertAdjacentHTML("beforeend", `<span class="feesthat">${HATS[f.key]}</span>`);
+    sign.dataset.action = "feestlogo"; sign.setAttribute("role", "button"); sign.setAttribute("tabindex", "0"); sign.setAttribute("aria-label", `${f.name}: tik voor een verrassing`); sign.removeAttribute("aria-hidden");
+  }
+  const fx = $("#mapFx"); if (fx) fx.innerHTML = feestMapSvg(f);
+  // De grote binnenkomst (Sint die komt aanrijden, de slee die binnenvliegt) één keer per dag.
+  const k = `pz_feest_in_${f.id}_${dayKey(now())}`;
+  if (!once.get(k) || f.preview) { once.set(k, "1"); body.classList.add("feest-enter"); setTimeout(() => body.classList.remove("feest-enter"), 7000); if (f.key === "nieuw") setTimeout(() => fxFireworks(4), 600); }
+}
+function feestCard(f) {
+  const box = $("#feestCard"); if (!box) return;
+  const okKey = f && `pz_feest_ok_${f.id}_${dayKey(now())}`;
+  if (!f || (once.get(okKey) && !f.preview)) { box.innerHTML = ""; return; }
+  const cta = f.cta === "request" ? `<button class="btn sm" data-action="requestsheet">Vraag om een plek</button>` : f.cta === "release" ? `<button class="btn sm" data-action="releasesheet">Mijn plek vrijgeven</button>` : "";
+  const tip = { sint: "Tik op Sint op zijn schimmel.", kerst: "Tik op de arrenslee of de sneeuwpop.", nieuw: "Tik op de vuurpijl.", zomer: "Tik op de strandbal.", koning: "Tik op het kroontje bovenin.", pride: "Tik op het P-logo bovenin.", buren: "Tik op het P-logo bovenin.", jarig: "Tik op het P-logo bovenin." }[f.key];
+  const title = f.key === "nieuw" && new Date(now()).getMonth() === 11 ? `Bijna ${new Date(now()).getFullYear() + 1}!` : feestFill(f.title);
+  box.innerHTML = `<div class="feestcard"><div class="ficon">${ICONS[f.key] || ICONS.eigen}</div><div class="ftxt">
+    <strong>${esc(title)}${f.preview ? ` <span class="pill neutral">voorbeeld</span>` : ""}</strong>${f.text ? `<span>${esc(feestFill(f.text))}</span>` : ""}${tip ? `<span class="muted small">${esc(tip)}</span>` : ""}
+    <div class="row">${cta}<button class="btn ghost sm" data-action="feestok" data-id="${esc(f.id)}">Leuk!</button></div></div></div>`;
+}
+// Op 31 december telt de kop af naar middernacht.
+function feestCountdown(f) {
+  const sub = $("header.top .sub"); if (!sub) return;
+  if (!sub.dataset.orig) sub.dataset.orig = sub.textContent;
+  const d = new Date(now()), on = f && f.key === "nieuw" && d.getMonth() === 11 && d.getDate() === 31;
+  clearInterval(feestCountdown.t);
+  if (!on) { sub.textContent = sub.dataset.orig; return; }
+  const end = dayMs(d.getFullYear() + 1, 1, 1);
+  const tick = () => {
+    const left = end - Date.now();
+    if (left <= 0) { clearInterval(feestCountdown.t); sub.textContent = "Gelukkig nieuwjaar!"; fxFireworks(14); return; }
+    const h = Math.floor(left / H), m = Math.floor((left % H) / MIN), s = Math.floor((left % MIN) / 1000);
+    sub.textContent = `Nog ${h}:${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")} tot ${d.getFullYear() + 1}`;
+  };
+  tick(); feestCountdown.t = setInterval(tick, 1000);
+}
+function renderFeest() {
+  const f = activeFeest(), id = f ? `${f.id}${f.preview ? "*" : ""}` : "";
+  st.feest = f;
+  if (id !== st.feestId) { st.feestId = id; feestApply(f); feestCountdown(f); }
+  feestCard(f);
+  const tg = $("#feestToggle"); if (tg && st.member) tg.checked = !st.member.feestUit;
+}
+
+/* -- beheer: feestdagen -- */
+function feestNext(id) {
+  const t = now(), y = new Date(t).getFullYear();
+  const r = [...feestRanges(y), ...feestRanges(y + 1)].filter(([i, , b]) => i === id && b > t).sort((a, b) => a[1] - b[1])[0];
+  if (!r) return "";
+  const fmt = new Intl.DateTimeFormat("nl-NL", { day: "numeric", month: "short", year: "numeric" });
+  return r[2] - r[1] <= D ? fmt.format(r[1]) : `${fmt.format(r[1])} t/m ${fmt.format(addD(r[2], -1))}`;
+}
+function mountFeest() {
+  const box = $("#adminFeest"); if (!box || !st.isAdmin) return;
+  const c = fcfg(), uit = c.uit || {}, data = c.data || {}, eigen = c.eigen || [];
+  const ids = [...FEEST_ORDER, ...eigen.map(e => `eigen:${e.id}`)];
+  const nm = (id) => (feestDef(id) || {}).name || id;
+  box.innerHTML = `<p class="muted small" style="margin:0">Rond deze momenten krijgt de app een feestelijk jasje. Buren kunnen het voor zichzelf uitzetten bij Instellingen.</p>
+    <div class="field"><label for="feestPrev">Bekijk op dit toestel</label><select id="feestPrev"><option value="">Geen voorbeeld (gewoon de kalender)</option>${ids.map(i => `<option value="${esc(i)}"${feestPreview.get() === i ? " selected" : ""}>${esc(nm(i))}</option>`).join("")}</select>
+      <span class="muted small">Alleen jij ziet dit, tot je de app sluit. Handig om een thema buiten het seizoen te testen.</span></div>
+    <div class="lbl">Momenten</div>
+    ${ids.map(i => `<label class="toggle" for="fm_${esc(i)}"><span><strong>${esc(nm(i))}</strong><br><span class="muted small">${esc(feestNext(i) || (i === "jarig" ? "Vul hieronder de startdatum van de app in" : ""))}</span></span><input type="checkbox" id="fm_${esc(i)}" data-action="feestmom" data-id="${esc(i)}" ${uit[i] ? "" : "checked"}></label>`).join("")}
+    <div class="lbl">Data die ieder jaar verschillen</div>
+    <div class="field"><label for="fdPride">Zaterdag van Utrecht Pride</label><input type="date" id="fdPride" value="${esc(data.pride || "")}"><span class="muted small">Leeg: de eerste zaterdag van juni. De week ervoor is het Pride.</span></div>
+    <div class="field"><label for="fdZomer">Eerste dag van de zomervakantie</label><input type="date" id="fdZomer" value="${esc(data.zomer || "")}"><span class="muted small">Leeg: de derde zaterdag van juli.</span></div>
+    <div class="field"><label for="fdJarig">Startdatum van de app</label><input type="date" id="fdJarig" value="${esc(data.jarig || "")}"><span class="muted small">Elk jaar op deze dag is de app jarig.</span></div>
+    <div class="row"><button class="btn sm" data-action="feestdata">Data opslaan</button></div>
+    <div class="lbl">Begroeting aanpassen</div>
+    <div class="field"><label for="ftKey">Moment</label><select id="ftKey">${ids.map(i => `<option value="${esc(i)}">${esc(nm(i))}</option>`).join("")}</select></div>
+    <div id="ftEdit" class="flat"></div>
+    <div class="lbl">Eigen momenten</div>
+    ${eigen.length ? eigen.map(e => `<div class="setrow"><span>${esc(e.name)} · ${esc(e.from)} t/m ${esc(e.until)}</span><button class="btn ghost sm" data-action="feesteigendel" data-id="${esc(e.id)}">Verwijderen</button></div>`).join("") : `<p class="muted small" style="margin:0">Nog geen eigen momenten, zoals een buurtbarbecue of het Suikerfeest.</p>`}
+    <div class="field"><label for="feName">Naam</label><input type="text" id="feName" maxlength="40" placeholder="Bijvoorbeeld: Buurtbarbecue"></div>
+    <div class="grid2" style="gap:10px"><div class="field"><label for="feFrom">Van</label><input type="date" id="feFrom"></div><div class="field"><label for="feUntil">Tot en met</label><input type="date" id="feUntil"></div></div>
+    <div class="field"><label for="feTitle">Begroeting, kop</label><input type="text" id="feTitle" maxlength="60" placeholder="Bijvoorbeeld: Gezellig, de buurtbarbecue!"></div>
+    <div class="field"><label for="feText">Begroeting, tekst</label><textarea id="feText" rows="2" maxlength="200"></textarea></div>
+    <div class="field"><label for="feColor">Kleur van de kop</label><select id="feColor">${EIGEN_KLEUREN.map(([v, l]) => `<option value="${v}">${l}</option>`).join("")}</select></div>
+    <div class="err" id="feErr" hidden></div>
+    <div class="row"><button class="btn sm" data-action="feesteigen">Moment toevoegen</button></div>`;
+  $("#feestPrev").addEventListener("change", (e) => { feestPreview.set(e.target.value); render(); toast(e.target.value ? "Voorbeeld staat aan op dit toestel. Kijk bij Kaart." : "Voorbeeld uit."); });
+  $("#ftKey").addEventListener("change", paintFeestText);
+  paintFeestText();
+}
+function paintFeestText() {
+  const id = $("#ftKey").value, f = feestDef(id) || {}, base = FEEST[id] || {}, cur = (fcfg().teksten || {})[id];
+  $("#ftEdit").innerHTML = `<div class="field"><label for="ftTitle">Kop</label><input type="text" id="ftTitle" maxlength="60" value="${esc(f.title || "")}"></div>
+    <div class="field"><label for="ftText">Tekst</label><textarea id="ftText" rows="3" maxlength="200">${esc(f.text || "")}</textarea><span class="muted small">De app vult zelf in: {jaar}, {keer} en {uren} (gedeeld in dat jaar) en {totaal} (gedeeld sinds de start).</span></div>
+    <div class="row"><button class="btn sm" data-action="feesttekst" data-id="${esc(id)}">Opslaan</button>${cur && base.title ? `<button class="btn ghost sm" data-action="feesttekstreset" data-id="${esc(id)}">Standaardtekst terug</button>` : ""}</div>`;
+}
+const saveFeest = (patch, msg) => guard(() => setDoc(doc(fs, "config", "feest"), { ...patch, updatedAt: now() }, { merge: true })).then(ok => { if (ok && msg) toast(msg); return ok; });
+async function feestAction(a, el, d) {
+  if (a === "feestmom") { await saveFeest({ uit: { [d.id]: el.checked ? deleteField() : true } }, el.checked ? "Aangezet." : "Uitgezet."); st.feestId = null; render(); }
+  else if (a === "feestdata") {
+    const v = (s) => $(s).value || deleteField();
+    if (await saveFeest({ data: { pride: v("#fdPride"), zomer: v("#fdZomer"), jarig: v("#fdJarig") } }, "Data opgeslagen.")) { st.feestId = null; render(); mountFeest(); }
+  } else if (a === "feesttekst") {
+    const title = $("#ftTitle").value.trim(), text = $("#ftText").value.trim();
+    if (!title) return toast("Een kop is nodig.");
+    if (await saveFeest({ teksten: { [d.id]: { title, text } } }, "Begroeting opgeslagen.")) { st.feestId = null; render(); paintFeestText(); }
+  } else if (a === "feesttekstreset") {
+    if (await saveFeest({ teksten: { [d.id]: deleteField() } }, "Standaardtekst teruggezet.")) { render(); paintFeestText(); }
+  } else if (a === "feesteigen") {
+    const name = $("#feName").value.trim(), from = $("#feFrom").value, until = $("#feUntil").value || from;
+    if (!name || !from) return showErr($("#feErr"), "Vul een naam en een begindatum in.");
+    if (until < from) return showErr($("#feErr"), "De einddatum ligt voor de begindatum.");
+    const e = { id: rid().slice(0, 8), name, from, until, title: $("#feTitle").value.trim() || name, text: $("#feText").value.trim(), color: $("#feColor").value };
+    if (await saveFeest({ eigen: [...(fcfg().eigen || []), e] }, "Moment toegevoegd.")) mountFeest();
+  } else if (a === "feesteigendel") {
+    if (!confirmTap("fe" + d.id, el, "Zeker weten?")) return;
+    if (await saveFeest({ eigen: (fcfg().eigen || []).filter(e => e.id !== d.id) }, "Moment verwijderd.")) { st.feestId = null; render(); mountFeest(); }
+  }
+}
+
 /* ---------- plattegrond ---------- */
 const GEO = {};
 ["P19","P18","P17","P16","P15"].forEach((p, i) => GEO[p] = { x: 20, y: 160 + i * 80 });
@@ -533,7 +888,7 @@ function renderMap(wins, target = "#map", mode = "status") {
       <text class="pstate" x="${g.x + 50}" y="${g.y + 62}" text-anchor="middle">${esc(s.text)}</text>
       ${hasCharger(p) ? `<circle class="boltbg" cx="${g.x + 82}" cy="${g.y + 18}" r="11"/><path class="bolt" transform="translate(${g.x + 76} ${g.y + 9}) scale(.9)" d="M8 0L0 11h5l-2 9 9-12H7z"/>` : ""}</g>`;
   }
-  const box = $(target); if (!box) return;
+  const box = target === "#map" ? ($("#mapBase") || $(target)) : $(target); if (!box) return;
   box.innerHTML = `<svg viewBox="-95 -45 570 690" role="img" aria-label="Plattegrond parkeerterrein">
     <g transform="rotate(22 190 300)">
       <rect x="125" y="-20" width="130" height="640" fill="var(--paving)"/>
@@ -1005,7 +1360,7 @@ function renderMine(wins) {
 function render() {
   if (!st.member) return;
   const wins = windows();
-  for (const f of [renderBanner, () => renderNotices(wins), renderMoment, () => renderMap(wins), () => renderOptions(wins), () => renderMine(wins), renderBuurt, renderBeheerder, renderPush, () => renderActivity(wins)]) {
+  for (const f of [renderBanner, () => renderNotices(wins), renderMoment, () => renderMap(wins), () => renderOptions(wins), () => renderMine(wins), renderBuurt, renderBeheerder, renderPush, () => renderActivity(wins), renderFeest]) {
     try { f(); } catch (e) { console.error(e); logError("scherm", e); }
   }
   $("#accountId").textContent = st.user ? st.user.uid : "";
@@ -1554,6 +1909,7 @@ async function claimFit(key, a, b, reqId) {
   catch (e) { console.warn(e); toast(e instanceof UserError ? e.message : "Claimen lukte niet. Controleer je verbinding en probeer het opnieuw."); return; }
   if (reqId) await guard(() => updateDoc(doc(fs, "requests", reqId), { offeredBy: w.house, offeredSpot: w.spot, ackOffered: true, selfClaim: true }));
   openSheet("Geclaimd", claimDoneHtml(w, f, b, reqId));
+  fxCelebrate();
 }
 async function claim(key) {
   const w = windows().find(x => x.key === key); if (!w || !claimRange) return;
@@ -1566,6 +1922,7 @@ async function claim(key) {
   try { await doClaim(w, f, u); }
   catch (e) { console.warn(e); return fail(e instanceof UserError ? e.message : "Claimen lukte niet. Controleer je verbinding en probeer het opnieuw."); }
   sheetBody(claimDoneHtml(w, f, u, null));
+  fxCelebrate();
 }
 // Hoe ver kan een claim schuiven? Binnen de vrijgave, en niet over de claims van anderen heen.
 function claimBounds(c, wins = windows()) {
@@ -1793,6 +2150,7 @@ function logError(where, e) {
 window.addEventListener("error", (ev) => logError("pagina", ev.error || ev.message));
 window.addEventListener("unhandledrejection", (ev) => logError("achtergrond", ev.reason));
 document.getElementById("setMsgs")?.addEventListener("toggle", (e) => { if (e.target.open) mountMsgs(); });
+document.getElementById("setFeest")?.addEventListener("toggle", (e) => { if (e.target.open) mountFeest(); });
 document.getElementById("setErrs")?.addEventListener("toggle", (e) => { if (e.target.open) loadErrors(); });
 async function loadErrors() {
   const box = $("#adminErrs"); if (!box || !st.isAdmin) return;
@@ -2190,10 +2548,17 @@ document.addEventListener("click", (e) => {
     case "cleanup": cleanup(false); break;
     case "copyid": navigator.clipboard?.writeText(st.user.uid).then(() => toast("Account-ID gekopieerd."), () => toast("Kopiëren lukte niet. Houd de tekst ingedrukt om te kopiëren.")); break;
     case "ics": downloadIcs(d.k); break;
+    case "feestchar": feestChar(el, d); break;
+    case "feestlogo": fxCelebrate(); break;
+    case "feestrijm": sheetBody(sintRijm(true)); break;
+    case "feestok": once.set(`pz_feest_ok_${d.id}_${dayKey(now())}`, "1"); $("#feestCard").innerHTML = ""; fxCelebrate(); break;
+    case "feesttoggle": saveMember({ feestUit: !el.checked }).then(() => { st.feestId = null; render(); }); break;
+    case "feestmom": case "feestdata": case "feesttekst": case "feesttekstreset": case "feesteigen": case "feesteigendel": feestAction(a, el, d); break;
   }
 });
 document.addEventListener("keydown", (e) => {
   if (e.key === "Escape" && st.sheet) closeSheet();
+  if ((e.key === "Enter" || e.key === " ") && e.target.matches?.('[role="button"][data-action^="feest"]')) { e.preventDefault(); e.target.dispatchEvent(new MouseEvent("click", { bubbles: true })); return; }
   if ((e.key === "Enter" || e.key === " ") && e.target.matches?.('[role="button"][data-action="spot"]')) { e.preventDefault(); spotSheet(e.target.dataset.spot); return; }
   if ((e.key === "Enter" || e.key === " ") && e.target.matches?.("g.spot")) { e.preventDefault(); e.target.dataset.action === "linktap" ? linkTap(e.target.dataset.spot) : spotSheet(e.target.dataset.spot); }
 });
