@@ -26,7 +26,7 @@ const HOUSES = ["15","17","19","21","23","25","27","32","34","36","38"];
 const SPOTS = ["P08","P09","P10","P11","P12","P13","P14","P15","P16","P17","P18","P19"];
 const DAYS = [[1,"ma"],[2,"di"],[3,"wo"],[4,"do"],[5,"vr"],[6,"za"],[0,"zo"]];
 const MIN = 60e3, H = 60 * MIN, D = 24 * H, Q = 15 * MIN;
-const APP_VERSION = "7.8";
+const APP_VERSION = "7.9";
 const KEEP_DAYS = 30; // oudere vrijgaven, claims en verzoeken worden opgeruimd
 
 const st = {
@@ -518,7 +518,7 @@ const calForRelease = (spot, a, b) => ({ title: "Parkeerplek vrijgegeven", start
 // en iets om op te tikken. Kort, nooit in de weg, en altijd uit te zetten (per buur en per moment door de beheerder).
 const FEEST = {
   sint: { name: "Sinterklaas", head: "#b3261e", glow: "#f2c94c", title: "Pakjesavond!", text: "Komt er familie op bezoek? Vraag op tijd om een plek.", cta: "request" },
-  kerst: { name: "Kerst", head: "#1f5a3d", glow: "#ffd54f", title: "Fijne feestdagen, buren!", text: "Familie op bezoek? Kijk wie zijn plek vrijgeeft, of vraag erom.", cta: "request" },
+  kerst: { name: "Kerst", head: "#1f5a3d", glow: "#ffd54f", title: "Fijne feestdagen, buren!", text: "Ga je weg? Geef je plek vrij. Krijg je familie op bezoek? Vraag om een plek.", cta: "both" },
   nieuw: { name: "Oud en nieuw", head: "#14213d", glow: "#f2c94c", title: "Gelukkig nieuwjaar!", text: "In {jaar} deelden we samen {keer} keer een plek, goed voor {uren} uur. Dank je wel!" },
   pasen: { name: "Pasen", head: "#4f8a43", glow: "#f8bbd0", title: "Vrolijk Pasen!", text: "Er zijn drie eitjes verstopt op de kaart. Vind jij ze allemaal?" },
   koning: { name: "Koningsdag", head: "#d9480f", glow: "#ff9f50", title: "Fijne Koningsdag!", text: "Vrijmarkt of visite? Vraag om een plek. Ga je zelf op pad, geef je plek dan vrij.", cta: "request" },
@@ -768,7 +768,8 @@ function feestCard(f) {
   const box = $("#feestCard"); if (!box) return;
   const okKey = f && `pz_feest_ok_${f.id}_${dayKey(now())}`;
   if (!f || (once.get(okKey) && !f.preview)) { box.innerHTML = ""; return; }
-  const cta = f.cta === "request" ? `<button class="btn sm" data-action="requestsheet">Vraag om een plek</button>` : f.cta === "release" ? `<button class="btn sm" data-action="releasesheet">Mijn plek vrijgeven</button>` : "";
+  const rq = `<button class="btn sm" data-action="requestsheet">Vraag om een plek</button>`, rl = `<button class="btn sm" data-action="releasesheet">Mijn plek vrijgeven</button>`;
+  const cta = f.cta === "request" ? rq : f.cta === "release" ? rl : f.cta === "both" ? (spotsOf(st.house || "").length ? rl : "") + rq : "";
   const tip = { sint: "Tik op Sint op zijn schimmel.", kerst: "Tik op de arrenslee of de sneeuwpop.", nieuw: "Tik op de vuurpijl.", zomer: "Tik op de strandbal.", koning: "Tik op het kroontje bovenin.", pride: "Tik op het P-logo bovenin.", buren: "Tik op het P-logo bovenin.", jarig: "Tik op het P-logo bovenin." }[f.key];
   const title = f.key === "nieuw" && new Date(now()).getMonth() === 11 ? `Bijna ${new Date(now()).getFullYear() + 1}!` : feestFill(f.title);
   box.innerHTML = `<div class="feestcard"><div class="ficon">${ICONS[f.key] || ICONS.eigen}</div><div class="ftxt">
@@ -1012,8 +1013,8 @@ function mountReleaseForm(host, opts = {}) {
     return;
   }
   const sel = new Set(opts.spot && my.includes(opts.spot) ? [opts.spot] : [my[0]]);
-  const days = new Set([1, 2, 3, 4, 5]);
-  let mode = "once";
+  const days = new Set(opts.days && opts.days.length ? opts.days : [1, 2, 3, 4, 5]);
+  let mode = opts.mode === "rec" ? "rec" : "once";
   const idp = "rel" + rid();
   host.innerHTML = `<form class="flat" novalidate>
       ${my.length > 1 ? `<div class="field"><span class="lbl">Welke plek</span><div class="chips" data-r="spots"></div></div>` : ""}
@@ -1022,8 +1023,8 @@ function mountReleaseForm(host, opts = {}) {
       <div data-r="rec" class="flat" hidden>
         <div class="field"><span class="lbl">Op deze dagen</span><div class="chips" data-r="days"></div></div>
         <div class="two">
-          <div class="field"><label for="${idp}rf">Van</label><input type="time" id="${idp}rf" value="08:00" step="900"></div>
-          <div class="field"><label for="${idp}ru">Tot</label><input type="time" id="${idp}ru" value="18:00" step="900"></div>
+          <div class="field"><label for="${idp}rf">Van</label><input type="time" id="${idp}rf" value="${esc(opts.ft || "08:00")}" step="900"></div>
+          <div class="field"><label for="${idp}ru">Tot</label><input type="time" id="${idp}ru" value="${esc(opts.ut || "18:00")}" step="900"></div>
         </div>
         <p class="muted small" style="margin:0">Ligt de eindtijd voor de begintijd, dan loopt het door tot de volgende dag.</p>
       </div>
@@ -1056,9 +1057,22 @@ function mountReleaseForm(host, opts = {}) {
   });
   paint();
 }
-function releaseSheet(spot) {
+function releaseSheet(spot, extra = {}) {
   openSheet("Mijn plek vrijgeven", `<div id="relSheet"></div>`);
-  mountReleaseForm($("#relSheet"), { spot });
+  mountReleaseForm($("#relSheet"), { spot, ...extra });
+}
+// Na een losse vrijgave: één keer vragen of het elke week kan. "Nee, dank je" houdt de vraag een maand stil.
+const DAGNAAM = ["zondag", "maandag", "dinsdag", "woensdag", "donderdag", "vrijdag", "zaterdag"];
+function weekNudge(spot, f, u) {
+  if (!st.house || !spot || !(u > f) || u - f >= D) return "";
+  if (st.recurring.some(r => r.house === st.house)) return "";
+  if ((st.member.recNee || 0) > now() - 30 * D) return "";
+  const a = floorQ(f), day = new Date(a).getDay(), ft = hm(a), ut = hm(u);
+  if (ft === ut) return "";
+  return `<div class="nudge" id="weekNudge"><strong>Ben je vaker op ${DAGNAAM[day]} van ${ft} tot ${ut} weg?</strong>
+    <span>Geef je plek dan elke week vrij. Je stelt het één keer in en hoeft er daarna niet meer aan te denken.</span>
+    <button class="btn block" data-action="weekja" data-spot="${esc(spot)}" data-day="${day}" data-ft="${ft}" data-ut="${ut}">Mijn plek elke week vrijgeven</button>
+    <button class="linkbtn" data-action="weeknee">Nee, dank je</button></div>`;
 }
 
 /* ---------- verzoeken ---------- */
@@ -1253,7 +1267,11 @@ function mySpotHtml(wins, n) {
   const multi = my.length > 1, tag = (p) => (multi ? `<span class="pill neutral">${esc(mineLabel(p))}</span> ` : "");
   const once = wins.filter(w => w.house === st.house && w.src === "once" && w.end > n).sort((a, b) => a.start - b.start);
   const recs = st.recurring.filter(r => r.house === st.house);
-  let html = `<div class="subhead">Vrijgegeven</div>`;
+  // Wat je vrijgave deze maand opleverde. Geen gebruik? Dan geen regel, zodat het niet als verwijt leest.
+  const m0 = new Date(n); m0.setDate(1); m0.setHours(0, 0, 0, 0);
+  const used = st.claims.filter(c => my.includes(c.spot) && c.house && c.house !== st.house && c.until > c.from && c.from >= m0.getTime() && c.from <= n).length;
+  let html = used ? `<div class="usedline"><svg viewBox="0 0 20 18" aria-hidden="true"><path d="M10 17 S1 11.5 1 6 A4.5 4.5 0 0 1 10 4.2 A4.5 4.5 0 0 1 19 6 C19 11.5 10 17 10 17 Z"/></svg><span>${multi ? "Jouw plekken zijn" : "Jouw plek is"} deze maand <strong>${used} keer</strong> gebruikt door buren. Dank je wel!</span></div>` : "";
+  html += `<div class="subhead">Vrijgegeven</div>`;
   if (!once.length && !recs.length) html += `<div class="empty">Je plek is niet vrijgegeven.</div>`;
   html += once.map(w => `<div class="card is-free tap" ${tapSpot(w.spot)}><div class="big">${tag(w.spot)}${esc(range(w.start, w.end))}</div>${w.note ? `<div class="note">${esc(w.note)}</div>` : ""}
     <div class="row"><button class="btn ghost sm" data-action="earlysheet" data-key="${w.key}">Aanpassen</button>${calBtn(calForRelease(w.spot, w.start, w.end))}</div></div>`).join("");
@@ -1365,6 +1383,7 @@ function render() {
   }
   $("#accountId").textContent = st.user ? st.user.uid : "";
   if (st.ob && ["spot", "housemate"].includes(st.ob.steps[st.ob.i])) renderOnboard(); else maybeOnboard();
+  maybeUitleg();
   renderAdmin();
 }
 
@@ -1477,6 +1496,49 @@ function obFinish() {
   if (Object.keys(fields).length) saveMember(fields);
   closeSheet();
   if (fields.onboarded && ob.i >= ob.steps.length) toast("Klaar! Je kunt nu je plek vrijgeven of om een plek vragen.");
+}
+
+
+/* ---------- uitleg ---------- */
+// Eén keer per buur (ook op een ander toestel): een korte uitleg in vier stappen, vooral over vrijgeven en elke week vrijgeven.
+// Bij een nieuwe versie van de uitleg gaat UITLEG_V omhoog, dan ziet iedereen hem nog één keer.
+const UITLEG_V = 1;
+const START_LINK = location.hash.includes(":");
+const UITLEG = [
+  { t: "Ben je weg? Geef je plek vrij", p: "Tik op de kaart op <strong>Mijn plek vrijgeven</strong> en kies tot wanneer. Dan kan een buur er staan, bijvoorbeeld als er visite komt. Kom je eerder terug, dan pas je het aan en ziet de buur dat meteen.",
+    v: () => `<div class="uv-row"><div class="uv-spot free"><b>${esc(spotName(spotsOf(st.house)[0]) || st.house || "15")}</b><span>vrij tot 18:00</span></div><div class="uv-spot"><b>19</b><span>eigenaar</span></div></div><div class="uv-btn">Mijn plek vrijgeven</div>` },
+  { t: "Vaak op dezelfde momenten weg?", p: "Kies dan bij het vrijgeven voor <strong>Elke week</strong>. Bijvoorbeeld elke werkdag van 8:00 tot 18:00, als je naar je werk bent. Je stelt het één keer in en hoeft er daarna niet meer aan te denken. Ben je een dag toch thuis? Tik op de kaart op je plek en pas alleen die dag aan.",
+    v: () => `<div class="uv-chips"><i>Eenmalig</i><i class="on">Elke week</i></div><div class="uv-chips">${DAYS.map(([d, l]) => `<i class="${d >= 1 && d <= 5 ? "on" : ""}">${l}</i>`).join("")}</div><div class="uv-time"><span>Van <b>08:00</b></span><span>Tot <b>18:00</b></span></div>` },
+  { t: "Zoek je een plek? Vraag erom", p: "Staat er niets vrij, plaats dan een verzoek. Buren zien het bij Activiteit en kunnen met één tik hun plek aanbieden. Zie je zelf een verzoek, en ben je op dat moment weg? Bied je plek aan.",
+    v: () => `<div class="uv-card"><b>Nr 21 zoekt een plek</b><span>za 20:00 tot 23:30 · ouders komen eten</span><div class="uv-btn green">Mijn plek aanbieden</div></div>` },
+  { t: "Alles bij elkaar: Activiteit", p: "Hier zie je wie er een plek zoekt, je eigen verzoeken en claims, en wie jouw plek gebruikt. Een bolletje bij Activiteit betekent dat er iets nieuws is. Deze uitleg vind je terug bij Instellingen, onder Hulp.",
+    v: () => `<div class="uv-tabs"><span><svg viewBox="0 0 24 24"><rect x="4" y="3" width="16" height="18" rx="3"/><path d="M10 16V8h3a2.5 2.5 0 0 1 0 5h-3"/></svg>Kaart</span><span class="on"><svg viewBox="0 0 24 24"><path d="M6 16V11a6 6 0 0 1 12 0v5l2 2H4z"/><path d="M10 21h4"/></svg><em>2</em>Activiteit</span><span><svg viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/></svg>Instellingen</span></div>` },
+];
+function maybeUitleg() {
+  if (!st.member || st.ob || st.sheet || st.uitleg || st.uitlegSkip || !st.member.onboarded || !st.house) return;
+  if ((st.member.uitlegV || 0) >= UITLEG_V) return;
+  // Kom je binnen via een link naar iets specifieks, dan eerst dat; de uitleg komt de volgende keer.
+  if (START_LINK) { st.uitlegSkip = true; return; }
+  openUitleg(0);
+}
+function openUitleg(i) { st.uitleg = { i: 0 }; openSheet("Zo haal je meer uit de app", `<div id="uitlegBody" class="flat"></div>`); $("#sheetRoot .sheet").classList.add("obsheet"); showUitleg(i); }
+function showUitleg(i) {
+  if (!st.uitleg) return;
+  st.uitleg.i = Math.max(0, Math.min(UITLEG.length - 1, i));
+  const k = st.uitleg.i, u = UITLEG[k], last = k === UITLEG.length - 1;
+  const weekBtn = last && spotsOf(st.house).length && !st.recurring.some(r => r.house === st.house);
+  const box = $("#uitlegBody"); if (!box) return;
+  box.innerHTML = `<div class="obsteps" aria-label="Stap ${k + 1} van ${UITLEG.length}">${UITLEG.map((_, j) => `<i class="${j <= k ? "on" : ""}"></i>`).join("")}</div>
+    <div class="uvis" aria-hidden="true">${u.v()}</div>
+    <h3 class="uv-title">${esc(u.t)}</h3>
+    <p style="margin:0">${u.p}</p>
+    ${last ? `${weekBtn ? `<button class="btn block" data-action="uitlegweek">Mijn plek elke week vrijgeven</button>` : ""}<button class="btn ${weekBtn ? "ghost " : ""}block" data-action="closesheet">Klaar</button>`
+      : `<div class="row uv-nav">${k ? `<button class="btn ghost" data-action="uitlegstap" data-i="${k - 1}">Vorige</button>` : ""}<button class="btn" data-action="uitlegstap" data-i="${k + 1}">Volgende</button></div>`}`;
+  box.querySelector(".uv-title")?.focus?.();
+}
+function uitlegDone() {
+  st.uitleg = null;
+  if ((st.member.uitlegV || 0) < UITLEG_V) saveMember({ uitlegV: UITLEG_V });
 }
 
 /* ---------- pushmeldingen ---------- */
@@ -1669,6 +1731,7 @@ function openSheet(title, body) {
 function sheetBody(html) { const b = $("#sheetBody"); if (b) b.innerHTML = html; }
 function closeSheet() {
   if (st.ob) { obFinish(); return; }
+  if (st.uitleg) uitlegDone();
   st.sheet = null; $("#sheetRoot").innerHTML = ""; document.body.style.overflow = "";
 }
 
@@ -1862,6 +1925,7 @@ function afterRelease(txt, merged, cal, spots, span) {
   if (span) st.moment = span.f <= now() ? null : span.f;
   else st.moment = null;
   openSheet("Vrijgegeven", `<div class="notice green"><span>${esc(txt)}.${merged ? " Samengevoegd met je eerdere vrijgave." : ""}</span></div>
+    ${span ? weekNudge((spots || [])[0], span.f, span.u) : ""}
     ${helpHtml(spots || [], span)}
     ${cal ? calBtn(cal, "btn ghost block") : ""}
     ${whereHint(spotsOf(st.house).length > 1 ? "Jouw plekken" : "Jouw plek")}
@@ -2130,6 +2194,7 @@ async function offer(id, p) {
   if (ok) bumpStats({ c: 1, min: (until - from) / MIN, house: r.house });
   if (ok) openSheet("Aangeboden", `<div class="notice green"><span>Je plek staat klaar voor nr ${esc(r.house)}, ${esc(range(from, until))}.</span></div>
     ${waBtns(r.house, msg("aangeboden", { tijd: mRange(from, until) }))}
+    ${weekNudge(p, from, until)}
     ${whereHint(`${spotsOf(st.house).length > 1 ? "Jouw plekken" : "Jouw plek"}, bij Bezet door buren`)}
     <button class="btn ghost block" data-action="closesheet">Klaar</button>`);
 }
@@ -2549,6 +2614,11 @@ document.addEventListener("click", (e) => {
     case "copyid": navigator.clipboard?.writeText(st.user.uid).then(() => toast("Account-ID gekopieerd."), () => toast("Kopiëren lukte niet. Houd de tekst ingedrukt om te kopiëren.")); break;
     case "ics": downloadIcs(d.k); break;
     case "feestchar": feestChar(el, d); break;
+    case "weekja": closeSheet(); releaseSheet(d.spot, { mode: "rec", days: [Number(d.day)], ft: d.ft, ut: d.ut }); break;
+    case "weeknee": saveMember({ recNee: now() }); { const b = $("#weekNudge"); if (b) b.innerHTML = `<span class="muted small">Prima. Je kunt het altijd zelf kiezen bij Mijn plek vrijgeven, onder Elke week.</span>`; } break;
+    case "uitleg": openUitleg(0); break;
+    case "uitlegstap": showUitleg(Number(d.i)); break;
+    case "uitlegweek": closeSheet(); releaseSheet(null, { mode: "rec" }); break;
     case "feestlogo": fxCelebrate(); break;
     case "feestrijm": sheetBody(sintRijm(true)); break;
     case "feestok": once.set(`pz_feest_ok_${d.id}_${dayKey(now())}`, "1"); $("#feestCard").innerHTML = ""; fxCelebrate(); break;
