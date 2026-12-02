@@ -411,6 +411,43 @@ body.feest-kerst #map { --paving: #eef2f6; }
   body.feest-on header.top .psign[data-action]:active { transform: scale(.92); }
 }
 @media (prefers-reduced-motion: reduce) { .fx-snow { display: none; } }
+
+/* uitleg en duwtjes */
+.setbtn { display: flex; align-items: center; gap: 10px; width: 100%; min-height: 52px; background: none; border: 0; border-bottom: 1px solid var(--line); padding: 0; color: var(--sign); font: inherit; font-size: 16px; font-weight: 600; text-align: left; cursor: pointer; }
+.setbtn > span:first-child { flex: 1; }
+.setbtn .chev { color: var(--muted); font-size: 20px; font-weight: 400; }
+.uvis { background: var(--surface-2); border: 1px solid var(--line); border-radius: 14px; padding: 16px; display: grid; gap: 10px; justify-items: center; min-height: 128px; align-content: center; }
+.uv-title { margin: 0; font-family: var(--display); font-size: 20px; line-height: 1.2; text-wrap: balance; }
+.uv-row { display: flex; gap: 10px; }
+.uv-spot { width: 92px; height: 66px; border-radius: 8px; border: 2px solid var(--own); background: var(--surface); display: grid; place-items: center; align-content: center; gap: 2px; }
+.uv-spot b { font-family: var(--display); font-size: 22px; line-height: 1; }
+.uv-spot span { font-size: 12px; color: var(--muted); }
+.uv-spot.free { border-color: var(--free); background: var(--free-soft); color: var(--free); }
+.uv-spot.free span { color: var(--free); font-weight: 600; }
+.uv-btn { background: var(--sign); color: var(--sign-ink); border-radius: 10px; padding: 9px 16px; font-family: var(--display); font-weight: 700; font-size: 15px; }
+.uv-btn.green { background: var(--free); color: #fff; margin-top: 6px; justify-self: start; }
+.uv-chips { display: flex; gap: 6px; flex-wrap: wrap; justify-content: center; }
+.uv-chips i { font-style: normal; font-size: 13.5px; font-weight: 600; padding: 4px 10px; border-radius: 999px; border: 1px solid var(--line); background: var(--surface); color: var(--muted); }
+.uv-chips i.on { background: var(--sign); border-color: var(--sign); color: var(--sign-ink); }
+.uv-time { display: flex; gap: 10px; font-size: 14px; color: var(--muted); }
+.uv-time span { background: var(--surface); border: 1px solid var(--line); border-radius: 8px; padding: 5px 10px; }
+.uv-time b { color: var(--ink); }
+.uv-card { width: 100%; max-width: 300px; background: var(--surface); border: 1px solid var(--line); border-left: 4px solid var(--claimed); border-radius: 10px; padding: 10px 12px; display: grid; gap: 2px; }
+.uv-card span { font-size: 13.5px; color: var(--muted); }
+.uv-tabs { display: flex; gap: 4px; width: 100%; max-width: 300px; background: var(--surface); border: 1px solid var(--line); border-radius: 12px; padding: 8px 4px; }
+.uv-tabs span { flex: 1; display: grid; justify-items: center; gap: 3px; font-size: 12px; font-weight: 600; color: var(--muted); position: relative; }
+.uv-tabs span.on { color: var(--sign); }
+.uv-tabs svg { width: 24px; height: 24px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.uv-tabs em { position: absolute; top: -4px; left: calc(50% + 6px); background: var(--warn); color: #fff; font-style: normal; font-size: 11px; font-weight: 700; border-radius: 999px; min-width: 17px; height: 17px; display: grid; place-items: center; padding: 0 4px; }
+.uv-nav { justify-content: flex-end; }
+.uv-nav .btn { min-width: 110px; }
+.nudge { display: grid; gap: 6px; padding: 12px 14px; border-radius: 12px; background: color-mix(in srgb, var(--sign) 9%, var(--surface)); border: 1px solid color-mix(in srgb, var(--sign) 30%, transparent); }
+.nudge strong { font-family: var(--display); font-size: 16.5px; line-height: 1.25; }
+.nudge > span { font-size: 15px; color: var(--muted); }
+.nudge .btn { margin-top: 4px; }
+.nudge .linkbtn { justify-self: center; }
+.usedline { display: flex; align-items: center; gap: 8px; background: var(--free-soft); color: var(--free); border-radius: 10px; padding: 9px 12px; font-size: 15px; }
+.usedline svg { width: 18px; height: 16px; fill: currentColor; flex: none; }
 </style>
 </head>
 <body>
@@ -562,6 +599,7 @@ body.feest-kerst #map { --paving: #eef2f6; }
 
       <div class="eyebrow">Hulp</div>
       <div class="panel setgroup">
+        <button type="button" class="set setbtn" data-action="uitleg"><span>Uitleg: zo haal je meer uit de app</span><span class="chev" aria-hidden="true">›</span></button>
         <details class="set"><summary><span class="lab">Zo werkt het en de afspraken</span></summary>
           <div class="setbody">
             <p style="margin:0">Je geeft je plek vrij als je weg bent, eenmalig of elke week. Buren kiezen op de kaart een moment en claimen een vrije plek. Zo komen er nooit twee auto's voor dezelfde plek. Zoek je zelf een plek, vraag er dan om: buren zien je verzoek bij Activiteit.</p>
@@ -646,6 +684,6 @@ body.feest-kerst #map { --paving: #eef2f6; }
 <div class="toast" id="toast" hidden role="status"></div>
 
 <div id="updateBar" class="updatebar" hidden role="status"><span>Er is een nieuwe versie van de app.</span><button class="btn sm" data-action="reload">Vernieuwen</button></div>
-<script type="module" src="app.js?v=7.8"></script>
+<script type="module" src="app.js?v=7.9"></script>
 </body>
 </html>
